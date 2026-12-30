@@ -1,0 +1,2 @@
+- `ort.wasm.min.mjs`、`ort-wasm-simd-threaded.*`: ONNX Runtime Web 1.31.1 (Microsoft、MIT License、https://github.com/microsoft/onnxruntime)
+- `../model/PP-OCRv6_*_small.onnx`、`chars.json`: PP-OCRv6 small (PaddleOCR、Apache License 2.0、`../model/LICENSE.txt`)。RapidOCR 3.10.1 の配布物から取り出したもの。`chars.json` は型に入っている文字の一覧を書き出したもの
