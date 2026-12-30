@@ -54,6 +54,8 @@ const field = (label, key, val, o = {}) => { const ph = o.ph || o.hint || '', ca
   : o.area ? `<textarea data-k="${key}" rows="${o.area}"${o.hint ? ' data-hint' : ''} placeholder="${esc(ph)}">${esc(val)}</textarea>`
   : o.one ? `<textarea class="one" data-k="${key}" rows="1" enterkeyhint="done"${o.mode ? ` inputmode="${o.mode}" autocapitalize="off" spellcheck="false"` : ''}${o.hint ? ' data-hint' : ''} placeholder="${esc(ph)}">${esc(val)}</textarea>`
   : `<input data-k="${key}" value="${esc(val)}" type="${o.type || 'text'}"${o.mode ? ` inputmode="${o.mode}"` : ''}${o.list ? ` list="${o.list}"` : ''} autocomplete="off"${o.hint ? ' data-hint' : ''}${o.hy ? ' data-hy' : ''} placeholder="${esc(ph)}">${o.hy ? '<button type="button" class="hy" tabindex="-1" aria-label="ハイフンを入れる">-</button>' : ''}${calc}`}</label>`; };
+// ふだんは使わない項目をたたんでおく。空欄のままでも使える
+const fold = (label, html) => `<details class="fold"><summary><span>くわしく<small>${esc(label)}</small></span>${ic('next')}</summary>${html}</details>`;
 const form = (...x) => `<div class="form">${x.join('')}</div>`;
 const contact = (o, p = '') => form(field('郵便番号', p + 'zip', zipHyphen(o.zip), { mode: 'numeric', hy: 1 }), field('住所', p + 'address', o.address, { area: 2 }), field('電話', p + 'tel', telHyphen(o.tel), { type: 'tel', hy: 1 }), field('FAX', p + 'fax', telHyphen(o.fax), { type: 'tel', hy: 1 }), field('メール', p + 'email', o.email, { one: 1, mode: 'email' }));
 const HONOR = [['御中', '御中（会社・お店）'], ['様', '様（個人）']];
@@ -84,7 +86,7 @@ document.addEventListener('mousedown', e => { if (e.target.closest?.('.hy')) e.p
 document.addEventListener('click', e => { const b = e.target.closest?.('.hy'); if (!b) return; e.preventDefault(); const t = b.previousElementSibling; t.focus(); t.setRangeText('-', t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' })); });
 document.addEventListener('compositionend', e => { if (e.target.matches?.('[data-hy]')) { hyphen(e.target); e.target.dispatchEvent(new Event('input', { bubbles: true })); } });
 function bind(root, get, after) {
-  root.querySelectorAll('textarea').forEach(grow);
+  root.querySelectorAll('textarea').forEach(grow); root.querySelectorAll('details').forEach(d => { d.ontoggle = () => d.querySelectorAll('textarea').forEach(grow); });
   root.oninput = e => { const k = e.target.dataset?.k; if (!k) return; const t = e.target; if (t.value === OTHER && t.tagName === 'SELECT') return; if ('hy' in t.dataset && !e.isComposing && !e.inputType?.startsWith('delete')) hyphen(t); if (t.className === 'one' && t.value.includes('\n')) t.value = t.value.replace(/\n/g, ''); if (t.matches('textarea')) grow(t); const path = k.split('.'), last = path.pop(); const o = path.reduce((a, b) => a[b], get());
     if (last === 'tax') { o.auto = t.value === 'auto'; if (!o.auto) o.tax = +t.value; } else o[last] = t.value; after?.(k); };
 }
@@ -184,7 +186,7 @@ function wireIndex(id, ulSel, kind, items, row) {
 const match = (o, q) => !q || S.plain([o.name, o.kana, o.address, o.tel, o.fax].filter(Boolean).join('|')).includes(q);
 // 全件の一覧を最前面に出す。閉じると、元の入力画面(back)に戻る
 function pickAll(kind, pick, back, pen = () => '', fix) {
-  const all = S.byRecent(kind), word = kind === 'customers' ? '宛先' : '商品';
+  const all = S.byRecent(kind), word = kind === 'customers' ? '得意先' : '商品';
   modal(`<h2>${word}を選ぶ</h2>${indexBar('pq', kind)}<ul class="list" id="pl"></ul>`, { c: b => { pick(all.find(o => o.id === b.dataset.id)); return false; }, fix: b => fix(b.dataset.id, () => pickAll(kind, pick, back, pen, fix)) }, '戻る');
   wireIndex('pq', '#pl', kind, all, o => `<li><button class="row" data-x="c" data-id="${o.id}"><b>${esc(o.name)}</b><span class="sub">${meta(kind, o)}</span></button>${pen(o)}</li>`); dlg.leave = () => { back(); return false; };
 }
@@ -202,7 +204,7 @@ function askDelete(d, after) {
   const slips = new Set(d.lines.map(l => l.slip).filter(Boolean)).size;
   const law = (d.kind === 'invoice' && !S.isOpen(d) && S.db.me.regNo.trim() ? '<p>インボイスの登録をしている場合、お客さまに渡した請求書の控えは7年間残す決まりです。</p>' : '')
     + (slips ? `<p>入っている伝票${slips}枚は「未請求」に戻ります。</p>` : '') + (d.payments?.length ? '<p>入金の記録も消えます。</p>' : '');
-  modal(`<h2>この${WORD[d.kind]}を削除しますか？</h2><p><b>${esc(d.customer.name || '宛先未入力')}</b><br>${esc(d.no)}　${yen(S.totals(d, S.db.me.round).total)}</p>${law}<button class="btn danger" data-x="yes">削除する</button>`,
+  modal(`<h2>この${WORD[d.kind]}を削除しますか？</h2><p><b>${esc(d.customer.name || '得意先が未入力')}</b><br>${esc(d.no)}　${yen(S.totals(d, S.db.me.round).total)}</p>${law}<button class="btn danger" data-x="yes">削除する</button>`,
     { yes: () => { const back = S.removeDoc(d); after(); undoBar(`${WORD[d.kind]} ${d.no} を削除しました`, back); } }, 'やめる');
 }
 
@@ -240,14 +242,14 @@ function home(sl = slips) {
   ${sl ? open.length ? hero(`まだ請求していない掛売り　${nb(open.length + '枚')}`, [...new Set(open.map(L.keyOf))].reduce((a, k) => a + L.sumOf(open.filter(d => L.keyOf(d) === k)), 0)) : '' : unpaid.length ? hero(`入金待ち　${unpaid.length}件`, unpaid.reduce((a, d) => a + L.restOf(d), 0)) : ''}
   <div class="make">${sl ? `<button class="new" data-new="slip">${ic('plus')}伝票を書く</button>` : `<button class="new" data-inv>${ic('plus')}請求書を作る</button><button class="new alt" data-new="quote">${ic('plus')}見積書を作る</button>`}</div>
   ${stale ? '<div class="note"><p>控え（バックアップ）を30日以上とっていません。</p><a class="btn" href="#/settings">設定でバックアップする</a></div>' : ''}
-  ${odd.length ? `<div class="note warn"><b>税率を確かめてほしい書類があります</b><ul>${odd.map(d => `<li><a href="#/edit/${d.id}">${esc(d.customer.name || '宛先未入力')}（${WORD[d.kind]} ${esc(d.no)}）</a></li>`).join('')}</ul></div>` : ''}
+  ${odd.length ? `<div class="note warn"><b>税率を確かめてほしい書類があります</b><ul>${odd.map(d => `<li><a href="#/edit/${d.id}">${esc(d.customer.name || '得意先が未入力')}（${WORD[d.kind]} ${esc(d.no)}）</a></li>`).join('')}</ul></div>` : ''}
   ${pool.length ? `<div class="h2row"><h2>${sl ? '書いた伝票' : '作った書類'}</h2><button class="tidy" data-tidy aria-pressed="${tidy}">${tidy ? '終わる' : '削除する'}</button></div>${tidy ? `<p class="sub">削除する${sl ? '伝票' : '書類'}を押してください。</p>` : ''}<div class="seg">${(sl ? [['all', 'すべて'], ['open', '未請求'], ['cash', '集金済み']] : [['all', 'すべて'], ['quote', '見積書'], ['invoice', '請求書']]).map(([k, t]) => `<button data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div>
-  <label class="find">${ic('search')}<input id="q" type="search" aria-label="宛先・番号・金額でさがす" placeholder="${document.body.classList.contains('lg') ? 'さがす' : '宛先・番号・金額でさがす'}" value="${esc(query)}"></label><ul class="list" id="docs"></ul>` : `<p class="sub">${sl ? '書いた伝票' : '作った書類'}は、ここに並びます。</p>`}`;
+  <label class="find">${ic('search')}<input id="q" type="search" aria-label="得意先・番号・金額でさがす" placeholder="${document.body.classList.contains('lg') ? 'さがす' : '得意先・番号・金額でさがす'}" value="${esc(query)}"></label><ul class="list" id="docs"></ul>` : `<p class="sub">${sl ? '書いた伝票' : '作った書類'}は、ここに並びます。</p>`}`;
   const draw = () => {
     const el = $('#docs'); if (!el) return; const q = query.normalize('NFKC').toLowerCase().replace(/[,\s]/g, '');
     const ds = pool.filter(d => (filter === 'all' || (filter === 'open' ? open.includes(d) : filter === 'cash' ? L.isCash(d) && d.status !== 'draft' : d.kind === filter)) && (!q || `${d.customer.name}|${d.no}|${d.date}|${jpDate(d.date)}|${S.totals(d, S.db.me.round).total}`.normalize('NFKC').toLowerCase().replace(/\s/g, '').includes(q)))
       .sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated);
-    el.innerHTML = ds.map(d => `<li><a class="row doc${tidy ? ' del' : ''}" href="#/${d.status === 'draft' ? 'edit' : 'view'}/${d.id}" data-id="${d.id}"><span class="ava ${tidy ? 'rm' : d.kind}">${ic(tidy ? 'trash' : sl ? 'truck' : 'doc')}</span><span class="g"><b>${esc(d.customer.name || '（宛先未入力）')}</b><span class="sub">${sl ? '' : KIND[d.kind] + '・'}${nb(jpDate(d.date).replace(/^\d+年/, ''))}</span></span><span class="e"><span class="amt">${yen(S.totals(d, S.db.me.round).total)}</span>${badge(d, bills.get(d.id))}</span></a></li>`).join('') || '<li class="row sub">見つかりませんでした</li>';
+    el.innerHTML = ds.map(d => `<li><a class="row doc${tidy ? ' del' : ''}" href="#/${d.status === 'draft' ? 'edit' : 'view'}/${d.id}" data-id="${d.id}"><span class="ava ${tidy ? 'rm' : d.kind}">${ic(tidy ? 'trash' : sl ? 'truck' : 'doc')}</span><span class="g"><b>${esc(d.customer.name || '（得意先が未入力）')}</b><span class="sub">${sl ? '' : KIND[d.kind] + '・'}${nb(jpDate(d.date).replace(/^\d+年/, ''))}</span></span><span class="e"><span class="amt">${yen(S.totals(d, S.db.me.round).total)}</span>${badge(d, bills.get(d.id))}</span></a></li>`).join('') || '<li class="row sub">見つかりませんでした</li>';
   };
   const delRow = id => askDelete(S.db.docs.find(d => d.id === id), () => { if (pool.length < 2) tidy = false; const y = scrollY; home(); scrollTo(0, y); });
   draw(); swipeRows('#docs', li => delRow(li.firstElementChild.dataset.id));
@@ -279,9 +281,9 @@ function edit(id) {
   const dueMsg = () => !slip && !L.cashInv(d) && d.due && d.date && d.due < d.date ? `${inv ? 'お支払期限' : '有効期限'}が発行日より前になっています。` : '';
   const draw = () => {
     const t = S.totals(d, r), c = d.customer, info = [c.address, c.tel && 'TEL ' + telHyphen(c.tel), c.fax && 'FAX ' + telHyphen(c.fax), c.email].filter(Boolean).map(x => `<span class="${/^(TEL|FAX)/.test(x) ? 'nb' : 'it'}">${esc(x)}</span>`).join(' ');
-    main.innerHTML = `<div id="errs"></div><h2>${slip ? '得意先' : '宛先'}</h2><ul class="list"><li><button class="row go" data-a="cust"><span class="g"><b${c.name ? '' : ' class="ph"'}>${esc(c.name ? c.name + ' ' + c.honor : slip ? '得意先を入れる' : '宛先を入れる')}</b>${info ? `<span class="sub">${info}</span>` : ''}</span>${ic('next')}</button></li></ul>${inv ? led.slipNote(d) : slip && !d.lines.length ? led.lastNote(d) : ''}
+    main.innerHTML = `<div id="errs"></div><h2>得意先</h2><ul class="list"><li><button class="row go" data-a="cust"><span class="g"><b${c.name ? '' : ' class="ph"'}>${esc(c.name ? c.name + ' ' + c.honor : '得意先を入れる')}</b>${info ? `<span class="sub">${info}</span>` : ''}</span>${ic('next')}</button></li></ul>${inv ? led.slipNote(d) : slip && !d.lines.length ? led.lastNote(d) : ''}
       ${slip || (inv && !d.payments?.length && !d.lines.some(l => l.slip)) ? `<h2>売り方</h2><div class="seg two-way" role="group" aria-label="売り方">${[['credit', '掛売り'], ['cash', 'その場で集金']].map(([k, t]) => `<button data-a="pay" data-v="${k}" aria-pressed="${(d.pay || 'credit') === k}">${t}</button>`).join('')}</div><p class="sub foot">${d.pay === 'cash' ? slip ? '代金を受け取った伝票です。納品書が領収書を兼ねます。' : '代金を受け取り済みとして記録します。' : slip ? 'あとで請求書にまとめます。' : 'あとで代金を受け取ります。'}</p>` : ''}
-      <h2>商品</h2><ul class="list">${d.lines.map((l, i) => `<li><button class="row go wrap" data-a="line" data-i="${i}"><span class="g"><b>${esc(l.name || '（品名なし）')}</b><span class="sub">${[l.ref && '伝票 ' + esc(l.ref), inv && l.date && jpDate(l.date).replace(/^\d+年/, ''), `${esc(l.qty)}${esc(l.unit)} × ${(S.num(l.price) || 0).toLocaleString('ja-JP')}円`, `税${l.tax}%`, l.std && !l.discount && P.eq(l.price, l.mp) && '標準単価'].filter(Boolean).map(x => `<span class="nb">${x}</span>`).join('')}</span></span><span class="amt">${yen(S.lineAmount(l, r))}</span></button></li>`).join('')}
+      <h2>商品</h2><ul class="list">${d.lines.map((l, i) => `<li><button class="row go wrap" data-a="line" data-i="${i}"><span class="g"><b>${esc(l.name || '（品名なし）')}</b><span class="sub">${[l.ref && '伝票 ' + esc(l.ref), inv && l.date && jpDate(l.date).replace(/^\d+年/, ''), `${esc(l.qty)}${esc(l.unit)} × ${(S.num(l.price) || 0).toLocaleString('ja-JP')}円`, `税${l.tax}%`, l.std && !l.discount && P.eq(l.price, l.mp) && 'いつもの単価'].filter(Boolean).map(x => `<span class="nb">${x}</span>`).join('')}</span></span><span class="amt">${yen(S.lineAmount(l, r))}</span></button></li>`).join('')}
       <li><button class="row add" data-a="add">${ic('plus')}商品を足す</button></li>${d.lines.length ? `<li><button class="row add" data-a="disc">${ic('plus')}値引きを足す</button></li>` : ''}</ul>
       ${d.lines.length ? `<div class="card">${t.rates.map(x => `<p class="sum"><span>${x.rate}%対象</span><span>${yen(x.base)}</span></p><p class="sum"><span>消費税（${x.rate}%）</span><span>${yen(x.tax)}</span></p>`).join('')}</div>` : ''}
       ${taxNote(d)}
@@ -292,16 +294,16 @@ function edit(id) {
   };
   // 見積書の日付を変えたら、「自動」の行の税率を決め直す。入力欄を作り直さないよう、離れてから描く
   let base = d.date;
-  draw(); bind(main, () => d, k => { if (k === 'date' && d.date && !slip) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); const el = $('[data-k=due]'); if (el) el.value = d.due; } base = d.date; } if (!slip && (k === 'date' || k === 'due')) $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); if (!inv && (k === 'date' || k === 'deliver') && P.lineDate(d, {})) { const n = P.followDate(d); if (n) toast(`${n}件の商品を、その日の単価に直しました`); } touch(); });
+  draw(); bind(main, () => d, k => { if (k === 'date' && d.date && !slip) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); const el = $('[data-k=due]'); if (el) el.value = d.due; } base = d.date; } if (!slip && (k === 'date' || k === 'due')) $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
   main.onchange = e => { if (e.target.matches('[data-deliver]')) { setDeliver(d, e.target.value); draw(); } else if (['date', 'deliver'].includes(e.target.dataset.k)) e.target.onblur = () => setTimeout(() => { if (location.hash === '#/edit/' + id && !dlg.open && !document.activeElement?.dataset?.k) draw(); }); };
   const custUse = ({ id, ...c }) => { const was = d.customer.name.trim(); d.customer = { ...c, cid: id }; if (!d.payPicked) { if (slip) d.pay = L.payOf(d.customer); else if (inv && draft && !d.lines.some(l => l.slip)) d.pay = L.custOf(d.customer)?.pay === 'cash' ? 'cash' : 'credit'; } touch(); draw(); dlg.close(); if (d.lines.length && was !== c.name.trim()) book2.askCustomer(d, () => { touch(); draw(); }); return false; };
   const pen = c => `<button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す・消す">${ic('edit')}</button>`;
   const fixCust = (id, back) => { bookForm('customers', S.db.customers.find(c => c.id === id), back, back); return false; };
-  const custPick = () => S.db.customers.length ? modal(`<h2>宛先を選ぶ</h2>${S.db.customers.length > RECENT ? '<p class="sub">最近使った宛先</p>' : ''}<ul class="list">${S.byRecent('customers').slice(0, RECENT).map(c => `<li><button class="row" data-x="c" data-id="${c.id}"><b>${esc(c.name)}</b><span class="sub">${esc(c.address)}</span></button>${pen(c)}</li>`).join('')}</ul>${allBtn('customers')}<button class="btn" data-x="new">新しい宛先を登録する</button>`, {
+  const custPick = () => S.db.customers.length ? modal(`<h2>得意先を選ぶ</h2>${S.db.customers.length > RECENT ? '<p class="sub">最近使った得意先</p>' : ''}<ul class="list">${S.byRecent('customers').slice(0, RECENT).map(c => `<li><button class="row" data-x="c" data-id="${c.id}"><b>${esc(c.name)}</b><span class="sub">${esc(c.address)}</span></button>${pen(c)}</li>`).join('')}</ul>${allBtn('customers')}<button class="btn" data-x="new">新しい得意先を登録する</button>`, {
     fix: b => fixCust(b.dataset.id, custPick),
     c: b => custUse(S.db.customers.find(c => c.id === b.dataset.id)), all: () => { pickAll('customers', custUse, custPick, pen, fixCust); return false; },
     new: () => { bookForm('customers', null, custUse, custPick); return false; } }) : custForm();
-  const custForm = (start = JSON.stringify(d.customer)) => { const c = d.customer; modal(`<h2>宛先</h2>${c.name && S.db.customers.some(x => x.name.trim() !== c.name.trim()) ? '<button class="btn" data-x="other">ほかの宛先に変える</button>' : ''}${form(field('名前', 'name', c.name, { one: 1, ph: '株式会社〇〇' }), field('敬称', 'honor', c.honor, { opts: HONOR }))}${contact(c)}${CANCEL}<button class="btn main" data-x="ok">決定</button>`, { ok: () => { }, cancel: () => { if (JSON.stringify(d.customer) === start) return; askDrop(() => { d.customer = JSON.parse(start); touch(); draw(); }, () => custForm(start)); return false; }, other: () => { custPick(); return false; } }, '');
+  const custForm = (start = JSON.stringify(d.customer)) => { const c = d.customer; modal(`<h2>得意先</h2>${c.name && S.db.customers.some(x => x.name.trim() !== c.name.trim()) ? '<button class="btn" data-x="other">ほかの得意先に変える</button>' : ''}${form(field('名前', 'name', c.name, { one: 1, ph: '入力' }))}${fold('住所・電話など', form(field('敬称', 'honor', c.honor, { opts: HONOR })) + contact(c))}${CANCEL}<button class="btn main" data-x="ok">決定</button>`, { ok: () => { }, cancel: () => { if (JSON.stringify(d.customer) === start) return; askDrop(() => { d.customer = JSON.parse(start); touch(); draw(); }, () => custForm(start)); return false; }, other: () => { custPick(); return false; } }, '');
     bind(dlg, () => d.customer, k => { if (k === 'name') delete d.customer.cid; touch(); }); dlg.onclose = draw; };
   const lineForm = (l, start = JSON.stringify(l), isNew = false) => {
     const again = () => { rowPrice = null; lineForm(l, start, isNew); };
@@ -313,10 +315,10 @@ function edit(id) {
         if (JSON.stringify(l) === start) { if (isNew) drop(); return; } askDrop(drop, again); return false; },
       rm: () => { const rm = () => { d.lines = d.lines.filter(x => x !== l); touch(); draw(); }; if (!l.name.trim() && !String(l.price).trim()) { rm(); return; }
         ask(`「${l.name || '品名なし'}」の行を消しますか？`, '消す', rm); dlg.onclose = draw; return false; },
-      all: () => { rowPrice = p => P.priceAt(L.custOf(d.customer)?.id, p, P.lineDate(d, l)).price; pickAll('products', use, again); return false; },
+      all: () => { rowPrice = p => P.priceAt(L.custOf(d.customer)?.id, p).price; pickAll('products', use, again); return false; },
       p: b => { use(S.db.products.find(p => p.id === b.dataset.id)); return false; } }, '');
     const use = ({ id, ...p }) => { Object.assign(l, p, { pid: id, auto: S.isReduced(p.tax) && p.auto !== false }); P.putPrice(d, l); S.autoTax(d, l); touch(); again(); };
-    bind(dlg, () => l, k => { if (k === 'name') delete l.pid; if (k === 'tax' || k === 'date') { S.autoTax(d, l); dlg.querySelector('[data-k=tax] option').textContent = autoLabel(l); } if (k === 'date' && P.followDate(d, [l])) dlg.querySelector('[data-k=price]').value = l.price; $('#pm').textContent = book2.hint(d, l); touch(); $('#la').textContent = yen(S.lineAmount(l, r)); });
+    bind(dlg, () => l, k => { if (k === 'name') delete l.pid; if (k === 'tax' || k === 'date') { S.autoTax(d, l); dlg.querySelector('[data-k=tax] option').textContent = autoLabel(l); } $('#pm').textContent = book2.hint(d, l); touch(); $('#la').textContent = yen(S.lineAmount(l, r)); });
     // 「ほかの数を入れる」を選んだら、その場で入力欄に変える。打つまでは元の数のまま
     dlg.onchange = e => { const s = e.target; if (s.dataset.k !== 'qty' || s.value !== OTHER) return;
       const i = document.createElement('input'); i.dataset.k = 'qty'; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.value = l.qty; s.replaceWith(i); i.focus(); i.select(); };
@@ -377,7 +379,7 @@ async function view(id) {
   const body = `${d.customer.name} ${d.customer.honor}\n\nいつもお世話になっております。${S.db.me.name}です。\n${name}（${d.no}）をお送りします。\nご確認のほど、よろしくお願いいたします。\n\n${[S.db.me.name, S.db.me.person, S.db.me.tel && 'TEL ' + telHyphen(S.db.me.tel)].filter(Boolean).join('\n')}`;
   const airprint = '<p>次の画面を下に進めて<b>「プリント」</b>を選びます。iPhoneと同じWi-Fiにある、AirPrint対応のプリンターで印刷できます。</p>';
   const printOut = async () => { if (isIOS && canShare()) await share(); else window.print(); };
-  const none = t => `<p class="note">${t}が登録されていません。「内容を直す」の宛先で入れると、ここに出ます。</p>`;
+  const none = t => `<p class="note">${t}が登録されていません。「内容を直す」の得意先で入れると、ここに出ます。</p>`;
   main.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (led.boxClick(b, d, () => { if (slip) view(id); else $('#state').innerHTML = stateBox(d); })) return; if (b.dataset.tax) { taxAct(b, d); return view(id); } if (b.dataset.s) { setStatus(b.dataset.s); return toast(`「${STATUS[d.kind][d.status]}」にしました`); } const a = b.dataset.a;
     if (a === 'edit' && !led.locked(d)) go('#/edit/' + id);
     if (a === 'dup') copyDoc(d.kind);
@@ -404,19 +406,20 @@ async function view(id) {
 
 // ---- 得意先・商品 ----
 const foodAuto = p => S.isReduced(p.tax) && p.auto !== false;
-function book(kind) {
+function book(kind, id) {
+  if (id) return book2.item(kind, id);
   const cust = kind === 'customers', list = S.byRecent(kind), word = cust ? '得意先' : '商品'; head(word);
-  main.innerHTML = `<button class="btn main" data-e="">${word}を登録する</button>${cust ? '' : book2.dupNote()}${cust ? '<button class="btn" id="vcf">連絡先から取り込む</button>' : ''}${list.length ? `<p class="sub">押すと直せます。左にスワイプすると消せます。</p>` : ''}${list.length > RECENT ? indexBar('bq', kind) : ''}${list.length ? `<ul class="list" id="bl"></ul>` : `<p class="sub">書類を作ると、使った${word}が自動でここに入ります。</p>`}`;
-  const row = o => `<li data-n="${o.id}"><button class="row go" data-e="${o.id}"><span class="g"><b>${esc(o.name)}</b><span class="sub">${cust ? esc([telHyphen(o.tel), o.address].filter(Boolean).join('　')) : `${(S.num(o.price) || 0).toLocaleString('ja-JP')}円／${esc(o.unit)}　${foodAuto(o) ? '食品（税率は自動）' : `税${o.tax}%`}`}</span></span>${ic('next')}</button></li>`;
+  main.innerHTML = `<button class="btn main" data-e="">${word}を登録する</button>${cust ? '' : book2.dupNote()}${cust ? '<button class="btn" id="vcf">連絡先から取り込む</button>' : ''}${list.length ? `<p class="sub">押すと、中身と単価を見られます。左にスワイプすると消せます。</p>` : ''}${list.length > RECENT ? indexBar('bq', kind) : ''}${list.length ? `<ul class="list" id="bl"></ul>` : `<p class="sub">書類を作ると、使った${word}が自動でここに入ります。</p>`}`;
+  const row = o => `<li data-n="${o.id}"><button class="row go" data-e="${o.id}"><span class="g"><b>${esc(o.name)}</b><span class="sub">${cust ? esc([telHyphen(o.tel), o.address].filter(Boolean).join('　')) : `いつもの単価 ${nb(`${(S.num(o.price) || 0).toLocaleString('ja-JP')}円／${o.unit}`)}${foodAuto(o) ? '' : `　税${o.tax}%`}`}</span></span>${ic('next')}</button></li>`;
   main.oninput = null; if (list.length > RECENT) wireIndex('bq', '#bl', kind, list, row); else if (list.length) $('#bl').innerHTML = rowsHTML(kind, list, row);
-  main.onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; bookForm(kind, list.find(o => o.id === b.dataset.e), () => { dlg.close(); book(kind); }, () => dlg.close(), back => undoBar(`${word}を消しました`, back)); };
+  main.onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; if (b.dataset.e) return go(`#/${kind}/${encodeURIComponent(b.dataset.e)}`); bookForm(kind, null, () => { dlg.close(); book(kind); toast('登録しました'); }, () => dlg.close()); };
   swipeRows('#bl', li => { const o = list.find(o => o.id === li.dataset.n); askRemove(kind, o, back => { dlg.close(); book(kind); undoBar(`${word}を消しました`, back); }); });
   if ($('#dup')) $('#dup').onclick = () => book2.mergeDup(() => book(kind));
   if (cust) $('#vcf').onclick = () => importGuide();
 }
 // 得意先・商品を消す。確かめてから消す。done には元に戻す手順を渡す
 function askRemove(kind, old, done, cancel) {
-  modal(`<h2>「${esc(old.name)}」を消しますか？</h2><p>作った書類の${kind === 'customers' ? '宛先' : '商品'}は変わりません。</p><button class="btn danger" data-x="y">消す</button>`, { y: () => { const i = S.db[kind].indexOf(old); S.db[kind].splice(i, 1); save(); done(() => { S.db[kind].splice(i, 0, old); return S.save(); }); return false; } }, 'やめる');
+  modal(`<h2>「${esc(old.name)}」を消しますか？</h2><p>作った書類の${kind === 'customers' ? '得意先' : '商品'}は変わりません。</p><button class="btn danger" data-x="y">消す</button>`, { y: () => { const i = S.db[kind].indexOf(old); S.db[kind].splice(i, 1); save(); done(() => { S.db[kind].splice(i, 0, old); return S.save(); }); return false; } }, 'やめる');
   if (cancel) dlg.leave = () => { cancel(); return false; };
 }
 // ---- iPhoneの連絡先の取り込み ----
@@ -451,7 +454,7 @@ function importList(cards, skipped, top = 0, word = '') {
 function importEdit(c, back) {
   const top = dlg.scrollTop, w = $('#vq')?.value || ''; const ret = () => { back(); dlg.scrollTop = top; if ($('#vq')) { $('#vq').value = w; $('#vq').dispatchEvent(new Event('input')); } };
   const start = JSON.stringify(c);
-  const open = () => { modal(`<h2>取り込む内容</h2>${c.org && c.person ? `<button class="btn" data-x="swap">${c.name === c.org ? '個人名' : '会社名'}を宛先にする</button>` : ''}${form(field('名前', 'name', c.name, { one: 1, ph: '入力' }), field('ふりがな', 'kana', c.kana, { one: 1, hint: '五十音順に並べるため' }), field('敬称', 'honor', c.honor, { opts: HONOR }))}${contact(c)}${CANCEL}<button class="btn main" data-x="ok">決定</button>`, {
+  const open = () => { modal(`<h2>取り込む内容</h2>${c.org && c.person ? `<button class="btn" data-x="swap">${c.name === c.org ? '個人名' : '会社名'}を得意先の名前にする</button>` : ''}${form(field('名前', 'name', c.name, { one: 1, ph: '入力' }), field('ふりがな', 'kana', c.kana, { one: 1, hint: '五十音順に並べるため' }), field('敬称', 'honor', c.honor, { opts: HONOR }))}${contact(c)}${CANCEL}<button class="btn main" data-x="ok">決定</button>`, {
     swap: () => { const p = c.name === c.org; c.name = p ? c.person : c.org; c.kana = p ? c.personKana : c.orgKana; c.honor = p ? '様' : '御中'; open(); return false; },
     ok: () => { if (!c.name.trim()) { toast('名前を入れてください'); return false; } c.on = true; ret(); return false; }, cancel: () => { if (JSON.stringify(c) === start) { ret(); return false; } askDrop(() => { }, open); dlg.onclick = drop; return false; } }, '');
     bind(dlg, () => c); dlg.leave = () => { if (c.name.trim()) ret(); else toast('名前を入れてください'); return false; }; };
@@ -462,15 +465,15 @@ function importEdit(c, back) {
 function bookForm(kind, old, done, back, removed) {
   const cust = kind === 'customers', word = cust ? '得意先' : '商品';
   const o = { ...(old || (cust ? { id: S.uid(), name: '', kana: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' } : { id: S.uid(), name: '', unit: 'kg', price: '', tax: S.FOOD_BASE })) }; if (cust) o.kana ??= ''; else o.auto = foodAuto(o); const start = JSON.stringify(o);
-  const ok = () => { if (!o.name.trim()) { toast('名前を入れてください'); return false; } if (!cust && Number.isNaN(S.num(o.price))) { toast('単価を数字で入れてください'); return false; } if (!cust && S.db.products.some(p => p.id !== o.id && P.nameKey(p.name) === P.nameKey(o.name)) && P.nameKey(old?.name) !== P.nameKey(o.name)) { toast('同じ名前の商品がもうあります。得意先で単価が違うときは、「得意先ごとの単価」で登録できます'); return false; } old ? Object.assign(old, o) : S.db[kind].push(o); save(); done(o); return false; };
+  const ok = () => { if (!o.name.trim()) { toast('名前を入れてください'); return false; } if (!cust && Number.isNaN(S.num(o.price))) { toast('単価を数字で入れてください'); return false; } if (!cust && S.db.products.some(p => p.id !== o.id && P.nameKey(p.name) === P.nameKey(o.name)) && P.nameKey(old?.name) !== P.nameKey(o.name)) { toast('同じ名前の商品がもうあります。店によって単価が違うときは、その商品を開いて直せます'); return false; } if (cust && !old && S.db.customers.some(c => P.nameKey(c.name) === P.nameKey(o.name))) { toast('同じ名前の得意先がもうあります'); return false; } old ? Object.assign(old, o) : S.db[kind].push(o); save(); done(o); return false; };
   const rm = () => { askRemove(kind, old, back => { done(null); removed?.(back); }, open); return false; };
   // 入力の途中で閉じようとしたら、黙って捨てずに聞く
   const leave = () => { if (JSON.stringify(o) === start) { back(); return false; }
     modal(`<h2>入力の途中です</h2><button class="btn main" data-x="y">${old ? '保存する' : '登録する'}</button><button class="btn danger" data-x="n">${old ? '変更を破棄' : '破棄する'}</button>`, { y: () => { if (!o.name.trim() || (!cust && Number.isNaN(S.num(o.price)))) open(); return ok(); }, n: () => { back(); return false; } }, '入力に戻る'); dlg.leave = () => { open(); return false; }; return false; };
   const open = () => {
-    modal(`${units}<h2>${old ? word : `新しい${word}`}</h2>${form(field(cust ? '名前' : '品名', 'name', o.name, { one: 1, ph: '入力' }), ...(cust ? [field('ふりがな', 'kana', o.kana, { one: 1, hint: '五十音順に並べるため' }), field('敬称', 'honor', o.honor, { opts: HONOR })] : [field('単価（税抜）', 'price', o.price, { mode: 'decimal', ph: '0', calc: 1 }), field('単位', 'unit', o.unit, { list: 'units' }), taxField(o, '食品（自動）')]))}${cust ? contact(o) : ''}
-      ${CANCEL}<button class="btn main" data-x="ok">${old ? '保存する' : '登録する'}</button>${old && !guard ? `<button class="btn" data-x="price">${cust ? 'この得意先の単価' : '得意先ごとの単価'}</button>${!cust && S.db.products.length > 1 ? '<button class="btn" data-x="merge">ほかの商品と1件にまとめる</button>' : ''}` : ''}${old ? `<button class="btn danger" data-x="rm">この${word}を消す</button>` : ''}`, { ok, rm, merge: () => { if (JSON.stringify(o) !== start) { toast('先に変更を保存してください'); return false; } book2.mergeWith(old, () => book(kind), open); return false; },
-      price: () => { if (JSON.stringify(o) !== start) { if (!o.name.trim() || (!cust && Number.isNaN(S.num(o.price)))) return ok(); Object.assign(old, o); save(); } go(book2.url(cust ? 'c' : 'p', old.id)); return false; }, cancel: leave }, '');
+    modal(`${units}<h2>${old ? word : `新しい${word}`}</h2>${form(field(cust ? '名前' : '商品名', 'name', o.name, { one: 1, ph: '入力' }), cust ? '' : field('いつもの単価（税抜）', 'price', o.price, { mode: 'decimal', ph: '0', calc: 1 }))}
+      ${fold(cust ? '住所・電話など' : `単位（${o.unit}）・消費税`, cust ? form(field('敬称', 'honor', o.honor, { opts: HONOR }), field('ふりがな', 'kana', o.kana, { one: 1, hint: '五十音順に並べるため' })) + contact(o) : form(field('単位', 'unit', o.unit, { list: 'units' }), taxField(o, '食品（自動）')) + (old && !guard && S.db.products.length > 1 ? '<button class="btn" data-x="merge">ほかの商品と1件にまとめる</button>' : ''))}
+      ${CANCEL}<button class="btn main" data-x="ok">${old ? '保存する' : '登録する'}</button>${old ? `<button class="btn danger" data-x="rm">この${word}を消す</button>` : ''}`, { ok, rm, merge: () => { if (JSON.stringify(o) !== start) { toast('先に変更を保存してください'); return false; } book2.mergeWith(old, () => go('#/products'), open); return false; }, cancel: leave }, '');
     bind(dlg, () => o, () => { if (!cust && o.auto) o.tax = S.FOOD_BASE; }); dlg.leave = leave;
   };
   open();
@@ -507,18 +510,18 @@ function settings() {
 // ---- 画面の切り替え ----
 const TABS = [['#/', '伝票', 'truck'], ['#/docs', '請求書', 'doc'], ['#/money', 'お金', 'yen'], ['#/more', 'その他', 'more']];
 const led = ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge });
-const book2 = pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, route, go, CANCEL, undoBar, indexBar, wireIndex, pickAll });
+const book2 = pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll });
 // 書類の入力中に、戻るボタンや画面の端からのスワイプで離れようとしたら、いったん元の画面に戻して確かめる
 let guard = null;
 function route() {
   if (guard && location.hash !== guard.hash) { const to = location.hash || '#/'; history.pushState(null, '', guard.hash);
     if (calc.open) return calc.close(); if (dlg.open) return void dismiss(); return guard.leave(to); }
   guard = null;
-  const h = location.hash || '#/', [, p, id, id2] = h.split('/'); rowPrice = null; dlg.onclose = null; if (calc.open) calc.close(); if (dlg.open) dlg.close(); if (h !== '#/' && h !== '#/docs') { tidy = false; $('#undo').classList.remove('on'); } main.className = ''; document.body.classList.remove('editing'); main.oninput = main.onclick = main.onchange = null; $('#print').replaceChildren();
+  const h = location.hash || '#/', [, p, id] = h.split('/'); rowPrice = null; dlg.onclose = null; if (calc.open) calc.close(); if (dlg.open) dlg.close(); if (h !== '#/' && h !== '#/docs') { tidy = false; $('#undo').classList.remove('on'); } main.className = ''; document.body.classList.remove('editing'); main.oninput = main.onclick = main.onchange = null; $('#print').replaceChildren();
   const sub = ['customers', 'products', 'settings'].includes(p), of = p === 'edit' || p === 'view' ? S.db.docs.find(d => d.id === id) : null; parent = sub ? '#/more' : '';
-  const cur = sub || p === 'more' || p === 'prices' ? '#/more' : p === 'money' || p === 'acct' ? '#/money' : p === 'docs' || p === 'bill' || (of && of.kind !== 'slip') ? '#/docs' : '#/';
+  const cur = sub || p === 'more' ? '#/more' : p === 'money' || p === 'acct' ? '#/money' : p === 'docs' || p === 'bill' || (of && of.kind !== 'slip') ? '#/docs' : '#/';
   $('#tabs').innerHTML = TABS.map(([u, t, i]) => `<a href="${u}"${u === cur ? ' aria-current="page"' : ''}>${ic(i)}${t}</a>`).join('');
-  p === 'edit' ? edit(id) : p === 'view' ? view(id) : p === 'customers' || p === 'products' ? book(p) : p === 'settings' ? settings() : p === 'bill' ? led.bill(decodeURIComponent(id || '')) : p === 'acct' ? led.account(decodeURIComponent(id || '')) : p === 'money' ? led.money() : p === 'more' ? led.more() : p === 'prices' ? book2.prices(id, decodeURIComponent(id2 || '')) : home(p !== 'docs');
+  p === 'edit' ? edit(id) : p === 'view' ? view(id) : p === 'customers' || p === 'products' ? book(p, decodeURIComponent(id || '')) : p === 'settings' ? settings() : p === 'bill' ? led.bill(decodeURIComponent(id || '')) : p === 'acct' ? led.account(decodeURIComponent(id || '')) : p === 'money' ? led.money() : p === 'more' ? led.more() : home(p !== 'docs');
   scrollTo(0, 0);
 }
 $('#top').onclick = e => { const b = e.target.closest('[data-back]'); if (b) guard ? guard.leave(b.dataset.back) : go(b.dataset.back); };

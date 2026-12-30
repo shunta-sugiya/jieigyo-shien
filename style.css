@@ -127,3 +127,6 @@ body:not(.lg) .view{display:grid;grid-template-columns:3fr 2fr;grid-template-row
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{@page{size:A4;margin:0}html,body{background:#fff}body{padding:0;min-height:0}header,main,nav,dialog,#toast,#undo{display:none!important}#print{display:block}#print svg{width:210mm;height:296.5mm;border-radius:0;box-shadow:none;margin:0;break-after:page}#print svg:last-child{break-after:auto}}
 dialog:focus{outline:0}
+/* くわしく(ふだんは使わない項目) */
+.fold{margin:0 0 20px}.fold summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;padding:12px var(--g);background:var(--card);border-radius:26px;margin-bottom:12px;cursor:pointer}.fold summary::-webkit-details-marker{display:none}.fold summary small{display:block;color:var(--sub);font-size:calc(var(--u)*.82)}.fold summary svg{flex:none;transform:rotate(90deg);transition:transform .2s}.fold[open] summary svg{transform:rotate(-90deg)}
+.tag.own{color:var(--bg);background:var(--ink)}

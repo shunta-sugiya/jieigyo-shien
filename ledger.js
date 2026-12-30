@@ -65,13 +65,13 @@ export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, to
     const c = S.db.customers.find(x => x.id === key), docs = S.db.docs.filter(d => L.keyOf(d) === key); if (!c && !docs.length) return swap('#/money');
     const b = L.balances().find(x => x.key === key), wait = L.waiting().filter(d => L.keyOf(d) === key).sort((a, b) => a.date.localeCompare(b.date)), slips = L.unbilled(key), made = docs.filter(d => d.kind === 'invoice' && d.status === 'made');
     const pays = docs.flatMap(d => (d.payments || []).map(p => ({ d, p }))).sort((a, b) => b.p.date.localeCompare(a.p.date)).slice(0, 20);
-    head(c?.name || docs[0].customer.name, '#/money');
-    main.innerHTML = `${hero('まだ受け取っていないお金', b?.total || 0)}
+    head('お金', '#/money');
+    main.innerHTML = `<h2>${esc(c?.name || docs[0].customer.name)}</h2>${hero('まだ受け取っていないお金', b?.total || 0)}
       ${wait.length ? `<button class="btn main" data-a="pay">入金を記録する</button><h2>入金待ちの請求書</h2><ul class="list">${wait.map(d => row('#/view/' + d.id, d.no, `${nb(md(d.date))}・${nb('期限 ' + md(d.due))}`, L.restOf(d), overdue(d) ? '<span class="tag late">期限切れ</span>' : L.paidOf(d) ? '<span class="tag sent">一部入金</span>' : '')).join('')}</ul>` : ''}
       ${made.length ? `<h2>まだ送っていない請求書</h2><ul class="list">${made.map(d => row('#/view/' + d.id, d.no, nb(md(d.date)), L.totalOf(d))).join('')}</ul>` : ''}
       ${slips.length ? `<h2>まだ請求していない伝票</h2><ul class="list">${slips.map(d => row('#/view/' + d.id, md(d.date), esc(d.no), L.totalOf(d))).join('')}</ul><a class="btn" href="#/bill/${encodeURIComponent(key)}">伝票から請求書を作る</a>` : ''}
       ${pays.length ? `<h2>受け取ったお金</h2><ul class="list">${pays.map(({ d, p }) => row('#/view/' + d.id, md(p.date), `${esc(p.how)}・${nb('請求書 ' + d.no)}`, p.amount)).join('')}</ul>` : ''}
-      ${c ? `<h2>この得意先の決まりごと</h2>${form(field('締め日', 'close', c.close || 'end', { opts: L.CLOSE }), field('売り方', 'pay', c.pay || '', { opts: [['', '前回と同じ'], ['credit', '掛売り'], ['cash', 'その場で集金']] }))}<p class="sub foot">伝票を書くときと請求書を作るときに、はじめから選ばれます。</p><a class="btn" href="#/prices/c/${encodeURIComponent(c.id)}">この得意先の単価</a>` : ''}`;
+      ${c ? `<h2>この得意先の決まりごと</h2>${form(field('締め日', 'close', c.close || 'end', { opts: L.CLOSE }), field('売り方', 'pay', c.pay || '', { opts: [['', '前回と同じ'], ['credit', '掛売り'], ['cash', 'その場で集金']] }))}<p class="sub foot">伝票を書くときと請求書を作るときに、はじめから選ばれます。</p><a class="btn" href="#/customers/${encodeURIComponent(c.id)}">この店の単価</a>` : ''}`;
     if (c) bind(main, () => c, () => save());
     main.onclick = e => { if (e.target.closest('[data-a=pay]')) payForm(wait, route); };
   }
@@ -136,7 +136,7 @@ export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, to
 
   function more() {
     head('その他'); const li = (h, i, t) => `<li><a class="row go" href="${h}">${ic(i)}<b class="g">${t}</b>${ic('next')}</a></li>`;
-    main.innerHTML = `<ul class="list">${li('#/customers', 'people', '得意先')}${li('#/products', 'box', '商品')}${li('#/prices', 'yen', '得意先ごとの単価')}${li('#/settings', 'gear', '設定・バックアップ')}</ul>`;
+    main.innerHTML = `<ul class="list">${li('#/customers', 'people', '得意先')}${li('#/products', 'box', '商品')}${li('#/settings', 'gear', '設定・バックアップ')}</ul>`;
   }
   return { chooseInvoice, bill, money, account, invoiceBox, slipBox, boxClick, locked, slipLine, slipNote, lastNote, more };
 }

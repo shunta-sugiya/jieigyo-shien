@@ -139,7 +139,7 @@ export const filled = doc => doc.lines.filter(l => l.name.trim() || String(l.pri
 export function problems(doc) {
   const p = [];
   if (!db.me.name.trim()) p.push(['me', '「設定」で自分の屋号（または氏名）を入れてください']);
-  if (!doc.customer.name.trim()) p.push(['customer', '宛先の名前を入れてください']);
+  if (!doc.customer.name.trim()) p.push(['customer', '得意先の名前を入れてください']);
   if (!doc.no.trim()) p.push(['no', '番号を入れてください']);
   if (!doc.date) p.push(['date', `${doc.kind === 'slip' ? '納品日' : '発行日'}を入れてください`]);
   const ls = filled(doc);
