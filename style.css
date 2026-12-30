@@ -92,6 +92,10 @@ dialog{scroll-padding:34px 0 calc(48px + var(--u)*2)}dialog::after{content:"";di
 .steps{padding-left:1.4em;margin:0 0 20px}.steps li{margin-bottom:6px}
 .big{font-size:calc(var(--u)*1.88);font-weight:700;letter-spacing:-.01em;line-height:1.25;overflow-wrap:anywhere}
 #toast{position:fixed;inset:auto;margin:0;border:0;left:50%;bottom:calc(68px + var(--u)*2.6 + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:13px 22px;border-radius:26px;font-weight:600;width:max-content;max-width:90vw;opacity:0;pointer-events:none;z-index:9;transition:opacity .2s}#toast.on{opacity:1}
+.chk{width:min(var(--u)*1.7,40px);aspect-ratio:1;flex:none;border-radius:50%;border:2px solid var(--sub);display:grid;place-items:center}[aria-checked=true] .chk{background:var(--acc);border-color:var(--acc);color:var(--on)}.chk .i{width:70%;height:70%;stroke-width:2.6}
+.row.plain{padding-left:var(--g)}.lg .pickrow .g{flex:1 1 0}.sum.b{font-weight:700}
+.payrow{display:flex;flex-wrap:wrap;gap:0 12px;justify-content:space-between;width:100%;min-height:44px;padding:4px 0;border:0;background:none;text-align:left;font-variant-numeric:tabular-nums}.pays{margin-bottom:14px}
+.btn .i{margin-right:8px}
 #print{display:none}
 /* 文字が大きい、または画面が狭いとき(1行19.5文字未満。標準は約23文字)。app.js の fitLayout が lg / xl を付ける */
 .lg header{position:static}.lg header::before{display:none}.lg header button+h1{text-align:left;padding:0 0 0 12px}

@@ -1,0 +1,97 @@
+// 伝票・入金・売上の計算。画面は ledger.js、保存は store.js
+import { db, uid, ymd, pad, totals, filled, newDoc, nextNo, dueOf, problems, billedBy } from './store.js';
+
+export const CLOSE = [['end', '月末'], ...[5, 10, 15, 20, 25].map(n => [String(n), `毎月${n}日`])];
+export const isSlip = d => d.kind === 'slip', isCash = d => isSlip(d) && d.pay === 'cash';
+const live = d => d.status !== 'draft';
+
+// 得意先。登録があればその id、なければ名前でまとめる。登録名を変えても、前の書類と切れない
+export const custOf = c => db.customers.find(x => x.id === c.cid) || db.customers.find(x => x.name.trim() === c.name.trim());
+export const keyOf = d => custOf(d.customer)?.id || 'n:' + d.customer.name.trim();
+const nameOf = d => custOf(d.customer)?.name || d.customer.name;
+// 売り方の初期値。得意先で決めてあればそれ、なければ前回の伝票と同じ
+export function payOf(c) {
+  const known = custOf(c); if (known?.pay) return known.pay;
+  const last = db.docs.filter(d => isSlip(d) && live(d) && d.customer.name.trim() === c.name.trim()).sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated)[0];
+  return last?.pay || 'credit';
+}
+
+// 請求書に入っている伝票は、請求書の行(l.slip)からたどる。別に印を持たないので、請求書を消せば未請求に戻る
+export function billedMap() {
+  const m = new Map(); for (const d of db.docs) if (d.kind === 'invoice') for (const l of d.lines) if (l.slip) m.set(l.slip, d); return m;
+}
+// まだどの請求書にも入っていない掛売りの伝票。古い順
+export const unbilled = key => { const m = billedMap(); return db.docs.filter(d => isSlip(d) && live(d) && !isCash(d) && !m.has(d.id) && (!key || keyOf(d) === key)).sort((a, b) => a.date.localeCompare(b.date) || a.no.localeCompare(b.no)); };
+// 伝票の今の状態。[見た目, 文字]
+export function slipState(d, inv = billedBy(d)) {
+  if (d.status === 'draft') return ['draft', '下書き'];
+  if (isCash(d)) return ['done', 'その場で集金'];
+  if (!inv) return ['sent', '掛・未請求'];
+  return inv.status === 'done' ? ['done', '掛・入金済み'] : live(inv) ? ['made', '掛・請求済み'] : ['made', '掛・請求書作成中'];
+}
+
+const asLines = s => filled(s).map(l => ({ ...l, id: uid(), src: l.id, slip: s.id, ref: s.no, date: s.date }));
+// 伝票の行を納品日の順に前へ、手で入れた行をその後ろへ
+export function addSlips(inv, slips) {
+  const all = [...inv.lines, ...slips.flatMap(asLines)], from = all.filter(l => l.slip).sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
+  inv.lines = [...from, ...all.filter(l => !l.slip)];
+}
+export function invoiceFrom(slips, date) {
+  const last = slips.at(-1).customer, known = custOf(last), n = newDoc('invoice');
+  let c = { ...last }; if (known) { const { id, ...k } = known; c = { ...k, cid: id }; }
+  Object.assign(n, { date, due: dueOf('invoice', date), no: nextNo('invoice', date), customer: c }); addSlips(n, slips);
+  db.docs.push(n); if (!problems(n).length) n.status = 'made';
+  return n;
+}
+// 請求書の側で税率を直したら、元の伝票もそろえる
+export function syncTax(inv) {
+  for (const l of inv.lines) if (l.slip) { const o = db.docs.find(d => d.id === l.slip)?.lines.find(x => x.id === l.src); if (o) { o.tax = l.tax; if (l.taxOk) o.taxOk = l.taxOk; } }
+}
+
+// 締め日。その日を含む期間の最後の日
+export function closeEnd(date, close = 'end') {
+  let [y, m, d] = date.split('-').map(Number); if (close === 'end') return ymd(new Date(y, m, 0));
+  if (d > +close) m++; return ymd(new Date(y, m - 1, +close));
+}
+// 選べる締めの日。未請求の伝票がある期間と、今の期間。新しい順
+export const closeEnds = (slips, close, today = ymd()) => [...new Set([today, ...slips.map(s => s.date)].map(d => closeEnd(d, close)))].sort().reverse();
+// はじめに選ぶ締め: もう締まった期間に請求漏れがあればその中の新しいもの、なければ最初に伝票がある期間
+export const firstEnd = (slips, close, today = ymd()) => { const e = [...new Set(slips.map(s => closeEnd(s.date, close)))].sort(); return e.filter(x => x <= today).at(-1) || e[0] || closeEnd(today, close); };
+
+// 入金。請求書ごとに d.payments = [{ id, date, amount, how }]。記録のない「入金済み」(以前のデータ)は全額受け取ったとみなす
+export const totalOf = d => totals(d, db.me.round).total;
+export const paidOf = d => (d.payments || []).reduce((a, p) => a + p.amount, 0);
+export const restOf = d => d.status === 'done' ? 0 : totalOf(d) - paidOf(d);
+export function settle(d) { // 金額か入金が変わったあと、状態を合わせる
+  if (d.closed) return; const had = d.payments?.length;
+  if (had) d.status = totalOf(d) - paidOf(d) <= 0 ? 'done' : 'sent';
+}
+export function pay(invs, { date, amount, how }) { // 古い請求書から順に当てる
+  for (const d of [...invs].sort((a, b) => a.date.localeCompare(b.date) || a.no.localeCompare(b.no))) {
+    const x = Math.min(amount, restOf(d)); if (x <= 0) continue;
+    (d.payments ||= []).push({ id: uid(), date, amount: x, how }); amount -= x; settle(d);
+  }
+}
+export function unpay(d, id) { d.payments = d.payments.filter(p => p.id !== id); d.closed = false; d.status = 'sent'; settle(d); }
+export const waiting = () => db.docs.filter(d => d.kind === 'invoice' && d.status === 'sent');
+
+// 得意先ごとの残り。未請求の税は、請求書と同じく得意先ごとにまとめて計算する
+export const sumOf = docs => totals({ lines: docs.flatMap(d => d.lines) }, db.me.round).total;
+export function balances() {
+  const m = new Map(), at = d => { const k = keyOf(d); if (!m.has(k)) m.set(k, { key: k, name: nameOf(d), wait: 0, slips: [], made: 0 }); return m.get(k); };
+  const by = billedMap();
+  for (const d of db.docs) {
+    if (d.kind === 'invoice' && d.status === 'sent') at(d).wait += restOf(d);
+    if (d.kind === 'invoice' && d.status === 'made') at(d).made += totalOf(d);
+    if (isSlip(d) && live(d) && !isCash(d) && (!by.has(d.id) || !live(by.get(d.id)))) at(d).slips.push(d);
+  }
+  return [...m.values()].map(b => { const next = b.made + sumOf(b.slips); return { ...b, next, total: b.wait + next }; }).filter(b => b.wait || b.next).sort((a, b) => b.total - a.total);
+}
+// 月ごとの売上(税抜)。納品日の月に入れる。伝票から作った行は、伝票の側で数えたので請求書では数えない
+export function sales() {
+  const m = new Map(), add = (date, k, v) => { const y = (date || '').slice(0, 7); if (!y) return; if (!m.has(y)) m.set(y, { month: y, credit: 0, cash: 0 }); m.get(y)[k] += v; };
+  for (const d of db.docs) { if (!live(d)) continue;
+    if (isSlip(d)) add(d.date, isCash(d) ? 'cash' : 'credit', totals(d, db.me.round).sub);
+    if (d.kind === 'invoice') for (const l of filled(d)) if (!l.slip) add(l.date || d.date, 'credit', totals({ lines: [l] }, db.me.round).sub); }
+  return [...m.values()].sort((a, b) => b.month.localeCompare(a.month));
+}

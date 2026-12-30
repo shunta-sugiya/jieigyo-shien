@@ -17,7 +17,11 @@ export const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); r
 export const endOfNextMonth = s => { const [y, m] = s.split('-').map(Number); return ymd(new Date(y, m + 1, 0)); };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const yen = n => (n < 0 ? '-' : '') + '¥' + Math.abs(n).toLocaleString('ja-JP');
-export const KIND = { quote: '見積書', invoice: '請求書' };
+export const KIND = { quote: '見積書', invoice: '請求書', slip: '納品書' };
+// 書類に載せる名前。その場で集金した伝票は、領収書を兼ねる
+export const docName = d => d.kind === 'slip' && d.pay === 'cash' ? '納品書 兼 領収書' : KIND[d.kind];
+// この伝票が入っている請求書
+export const billedBy = d => d.kind === 'slip' ? db.docs.find(x => x.kind === 'invoice' && x.lines.some(l => l.slip === d.id)) : undefined;
 
 export let db = load();
 function load() {
@@ -37,7 +41,7 @@ export function normalize(x) {
 export function replaceAll(x) { const next = normalize(x), old = db; db = next; if (!save()) { db = old; return false; } return true; }
 
 export function nextNo(kind, date) {
-  const y = date.slice(0, 4);
+  const y = (kind === 'slip' ? 'D' : '') + date.slice(0, 4);
   const used = [...db.docs.filter(d => d.kind === kind).map(d => d.no || ''), ...db.gone.filter(g => g.startsWith(kind + '|')).map(g => g.slice(kind.length + 1))].map(no => no.match(new RegExp(`^${y}-(\\d+)$`))).filter(Boolean).map(m => +m[1]);
   return `${y}-${String(Math.max(0, ...used) + 1).padStart(3, '0')}`;
 }
@@ -45,13 +49,14 @@ export const newLine = (date = '') => ({ id: uid(), date, name: '', qty: '1', un
 export const dueOf = (kind, date) => kind === 'quote' ? addDays(date, 30) : endOfNextMonth(date);
 export function newDoc(kind) {
   const t = ymd();
-  return { id: uid(), kind, no: nextNo(kind, t), date: t, due: dueOf(kind, t),
+  return { id: uid(), kind, no: nextNo(kind, t), date: t, due: kind === 'slip' ? '' : dueOf(kind, t), ...(kind === 'slip' && { pay: 'credit' }),
     customer: { name: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' },
     lines: [], note: '', status: 'draft', updated: Date.now() };
 }
 
 // まだ送っていない書類
-export const isOpen = d => d.status === 'draft' || d.status === 'made';
+// 伝票は、請求書に入ったらもう直せない
+export const isOpen = d => (d.status === 'draft' || d.status === 'made') && !billedBy(d);
 // 写して作った書類(copied)は、手を加えていなくても「変えた」とみなし、黙って消さない
 export function startEdit(doc, isNew = false, copied = false) { db.editing = { id: doc.id, isNew, before: copied ? null : JSON.parse(JSON.stringify(doc)) }; }
 export function endEdit() { db.editing = null; }
@@ -121,7 +126,7 @@ export function problems(doc) {
   if (!db.me.name.trim()) p.push(['me', '「設定」で自分の屋号（または氏名）を入れてください']);
   if (!doc.customer.name.trim()) p.push(['customer', '宛先の名前を入れてください']);
   if (!doc.no.trim()) p.push(['no', '番号を入れてください']);
-  if (!doc.date) p.push(['date', '発行日を入れてください']);
+  if (!doc.date) p.push(['date', `${doc.kind === 'slip' ? '納品日' : '発行日'}を入れてください`]);
   const ls = filled(doc);
   if (!ls.length) p.push(['lines', '商品を1つ以上入れてください']);
   ls.forEach((l, i) => {
@@ -137,5 +142,6 @@ export function problems(doc) {
 // 例: 20261229_株式会社山田_54000_請求書_2026-001.pdf (日付・取引先・金額で探せる名前)
 export function fileName(doc) {
   const c = s => s.replace(/[\\/:*?"<>|\s\u3000.]+/g, '');
-  return `${doc.date.replace(/-/g, '')}_${c(doc.customer.name)}_${totals(doc, db.me.round).total}_${KIND[doc.kind]}_${c(doc.no)}.pdf`;
+  const t = totals(doc, db.me.round), sum = doc.kind === 'slip' && doc.pay !== 'cash' ? t.sub : t.total;
+  return `${doc.date.replace(/-/g, '')}_${c(doc.customer.name)}_${sum}_${c(docName(doc))}_${c(doc.no)}.pdf`;
 }

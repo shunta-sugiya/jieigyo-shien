@@ -1,5 +1,5 @@
 // A4の紙面を1か所で組み、画面の見本(SVG)とPDFの両方に同じ配置で描く
-import { db, totals, lineAmount, filled, jpDate, yen, KIND, num, isReduced } from './store.js';
+import { db, totals, lineAmount, filled, jpDate, yen, docName, num, isReduced } from './store.js';
 import { telHyphen, zipHyphen } from './tel.js';
 const W = 595.28, H = 841.89, L = 45, R = W - 45;
 let fonts, loading;
@@ -24,7 +24,7 @@ function wrap(t, s, max, f = 'r') {
 
 export function layout(doc) {
   const me = db.me, pages = []; let ops, y;
-  const inv = doc.kind === 'invoice', T = totals(doc, me.round);
+  const inv = doc.kind === 'invoice', T = totals(doc, me.round), slip = doc.kind === 'slip', cash = slip && doc.pay === 'cash', plain = slip && !cash;
   const text = (t, x, yy, s, o = {}) => { t = safe(t); if (!t) return; const f = o.b ? 'b' : 'r';
     if (o.fit) while (s > 5 && width(t, s, f) > o.fit) s -= .25;
     const w = width(t, s, f); ops.push({ t: 'text', s: t, x: o.a === 'r' ? x - w : o.a === 'c' ? x - w / 2 : x, y: yy, size: s, f, c: o.c || '#111' }); };
@@ -34,9 +34,9 @@ export function layout(doc) {
   page();
 
   // 見出し
-  text(KIND[doc.kind], W / 2, 66, 22, { b: 1, a: 'c' });
-  text(`${inv ? '請求番号' : '見積番号'}  ${doc.no}`, R, 92, 9.5, { a: 'r' });
-  text(`発行日  ${jpDate(doc.date)}`, R, 106, 9.5, { a: 'r' });
+  text(docName(doc), W / 2, 66, 22, { b: 1, a: 'c' });
+  text(`${slip ? '伝票番号' : inv ? '請求番号' : '見積番号'}  ${doc.no}`, R, 92, 9.5, { a: 'r' });
+  text(`${slip ? '納品日' : '発行日'}  ${jpDate(doc.date)}`, R, 106, 9.5, { a: 'r' });
 
   // 宛先
   const c = doc.customer; let ly = 126;
@@ -53,11 +53,12 @@ export function layout(doc) {
 
   // 合計
   y = Math.max(ly, ry) + 14;
-  text(inv ? '下記のとおりご請求申し上げます。' : '下記のとおりお見積り申し上げます。', L, y, 10); y += 12;
+  text(cash ? '下記のとおり納品し、代金を領収いたしました。' : slip ? '下記のとおり納品いたしました。' : inv ? '下記のとおりご請求申し上げます。' : '下記のとおりお見積り申し上げます。', L, y, 10); y += 12;
   line(L, y, R, y, 1.4, '#111'); line(L, y + 36, R, y + 36, 1.4, '#111');
-  text(inv ? 'ご請求金額（税込）' : 'お見積金額（税込）', L + 4, y + 23, 11, { b: 1 });
-  text(`${yen(T.total)} -`, L + 285, y + 25, 19, { b: 1, a: 'r' });
-  if (doc.due) text(`${inv ? 'お支払期限' : '有効期限'}  ${jpDate(doc.due)}`, R - 4, y + 23, 10.5, { a: 'r', b: 1 });
+  text(cash ? '領収金額（税込）' : slip ? '合計金額（税抜）' : inv ? 'ご請求金額（税込）' : 'お見積金額（税込）', L + 4, y + 23, 11, { b: 1 });
+  text(`${yen(plain ? T.sub : T.total)} -`, L + 285, y + 25, 19, { b: 1, a: 'r' });
+  if (slip) text(cash ? '代金領収済み' : 'お支払い  掛売り（後日ご請求）', R - 4, y + 23, 10.5, { a: 'r', b: 1 });
+  else if (doc.due) text(`${inv ? 'お支払期限' : '有効期限'}  ${jpDate(doc.due)}`, R - 4, y + 23, 10.5, { a: 'r', b: 1 });
   y += 54;
 
   // 明細
@@ -69,7 +70,10 @@ export function layout(doc) {
   };
   const room = h => { if (y + h > H - 60) { page(); head(); return true; } };
   head();
+  let ref = '';
   for (const l of filled(doc)) {
+    // 伝票から作った請求書は、どの納品書の分かが分かるように番号を挟む
+    if (inv && (l.ref || '') !== ref) { ref = l.ref || ''; room(48); text(ref ? `伝票番号 ${ref}` : 'そのほか', cols.date, y + 14, 9, { b: 1 }); y += 20; line(L, y, R, y, .4, '#999'); }
     const nm = wrap(l.name + (isReduced(l.tax) ? ' ※' : ''), 10, nameW), h = 10 + nm.length * 13; room(h);
     const b = y + 15;
     if (inv && l.date) { const [, m, d] = l.date.split('-').map(Number); text(`${m}月${d}日`, cols.date, b, 9.5); }
@@ -83,7 +87,8 @@ export function layout(doc) {
   }
 
   // 集計
-  const sums = [['小計（税抜）', T.sub], ...T.rates.flatMap(r => [[`${r.rate}%対象${isReduced(r.rate) ? '（軽減税率）' : ''}`, r.base], [`　消費税（${r.rate}%）`, r.tax]]), ['合計（税込）', T.total]];
+  // 掛売りの納品書には税額を載せない。税は請求書1枚につき1回だけ計算する(両方で端数処理すると合わなくなる)
+  const sums = plain ? [['合計（税抜）', T.sub]] : [['小計（税抜）', T.sub], ...T.rates.flatMap(r => [[`${r.rate}%対象${isReduced(r.rate) ? '（軽減税率）' : ''}`, r.base], [`　消費税（${r.rate}%）`, r.tax]]), ['合計（税込）', T.total]];
   const sh = 14 + sums.length * 17; if (y + sh > H - 60) page(); y += 12;
   const sy = y;
   sums.forEach(([k, v], i) => { const last = i === sums.length - 1; if (last) line(330, y - 1, R, y - 1, .8, '#111');
@@ -91,6 +96,10 @@ export function layout(doc) {
   const low = T.rates.filter(r => isReduced(r.rate)).map(r => r.rate + '%');
   if (low.length) text(`※は軽減税率（${low.join('・')}）対象`, L, sy + 12, 9.5);
   y += 16;
+
+  if (plain) { if (y + 114 > H - 50) page(); text('消費税は、ご請求書でまとめて計算いたします。', L, y + 12, 9.5); y += 24; const x = R - 70;
+    for (const [x1, y1, x2, y2] of [[x, y, R, y], [x, y + 18, R, y + 18], [x, y + 70, R, y + 70], [x, y, x, y + 70], [R, y, R, y + 70]]) line(x1, y1, x2, y2, .6);
+    text('受領印', R - 35, y + 13, 9, { a: 'c' }); y += 84; }
 
   // 振込先・備考
   for (const [t, body] of [[inv && 'お振込先', me.bank], ['備考', doc.note]]) {
@@ -137,7 +146,7 @@ export async function toPDF(doc, pages = layout(doc)) {
   const opt = { subset: true, features: { liga: false, kern: false, palt: false, calt: false, ccmp: false, locl: false } };
   const F = { r: await pdf.embedFont(fonts.r.bytes, opt), b: await pdf.embedFont(fonts.b.bytes, opt) };
   const col = h => { if (h.length === 4) h = '#' + [...h.slice(1)].map(x => x + x).join(''); const n = parseInt(h.slice(1), 16); return rgb((n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
-  pdf.setTitle(`${KIND[doc.kind]} ${doc.no}`); pdf.setAuthor(db.me.name); pdf.setLanguage('ja');
+  pdf.setTitle(`${docName(doc)} ${doc.no}`); pdf.setAuthor(db.me.name); pdf.setLanguage('ja');
   for (const ops of pages) {
     const p = pdf.addPage([W, H]);
     for (const o of ops) {

@@ -1,0 +1,131 @@
+// 伝票から請求書を作る画面、お金の画面、入金の記録。共通の部品は app.js から受け取る
+import * as S from './store.js';
+import * as L from './slips.js';
+import { telHyphen } from './tel.js';
+const { yen, jpDate } = S, md = s => jpDate(s).replace(/^\d+年/, '');
+const HOW = ['振込', '現金', 'そのほか'];
+
+export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge }) {
+  const row = (href, b, sub, amt, tag = '') => `<li><a class="row doc plain" href="${href}"><span class="g"><b>${esc(b)}</b><span class="sub">${sub}</span></span><span class="e"><span class="amt">${yen(amt)}</span>${tag}</span></a></li>`;
+  const split = b => [b.wait && `入金待ち ${yen(b.wait)}`, b.next && `これから請求 ${yen(b.next)}`].filter(Boolean).map(nb).join('<br>');
+  const acct = key => '#/acct/' + encodeURIComponent(key);
+
+  // ---- 請求書の作り方を選ぶ ----
+  function chooseInvoice(manual) {
+    const n = L.unbilled().length;
+    modal(`<h2>請求書を作る</h2><ul class="list"><li><button class="row go" data-x="slip">${ic('truck')}<span class="g"><b>伝票から作る</b><span class="sub">${n ? `まだ請求していない伝票が${n}枚あります` : '請求していない伝票は、いまありません'}</span></span>${ic('next')}</button></li><li><button class="row go" data-x="hand">${ic('edit')}<span class="g"><b>手で入力して作る</b><span class="sub">商品を1つずつ入れます</span></span>${ic('next')}</button></li></ul>`,
+      { slip: () => { if (!n) { toast('掛売りの伝票を書くと、ここから作れます'); return false; } go('#/bill'); }, hand: () => { manual(); } });
+  }
+
+  // ---- 伝票から請求書を作る ----
+  let sel = null;
+  function bill(key) {
+    const all = L.unbilled(), keys = [...new Set(all.map(L.keyOf))]; head('伝票から作る', '#/docs');
+    if (!all.length) { main.innerHTML = '<p class="sub">まだ請求していない掛売りの伝票はありません。</p><a class="btn main" href="#/">伝票を見る</a>'; return; }
+    if (!keys.includes(key)) key = keys[0];
+    const cust = S.db.customers.find(c => c.id === key), mine = all.filter(s => L.keyOf(s) === key), close = cust?.close || 'end';
+    if (sel?.key !== key || sel.close !== close) sel = { key, close, end: L.firstEnd(mine, close), off: new Set() };
+    document.body.classList.add('editing');
+    const names = keys.map(k => { const s = all.find(s => L.keyOf(s) === k); return [k, S.db.customers.find(c => c.id === k)?.name || s.customer.name]; });
+    const draw = () => {
+      const list = mine.filter(s => s.date <= sel.end), on = list.filter(s => !sel.off.has(s.id)), later = mine.length - list.length;
+      const t = S.totals({ lines: on.flatMap(s => s.lines) }, S.db.me.round);
+      main.innerHTML = `${form(field('得意先', 'key', key, { opts: names }), field('締め日', 'close', close, { opts: L.CLOSE }), field('どこまで請求', 'end', sel.end, { opts: L.closeEnds(mine, close).map(e => [e, `${md(e)}まで`]) }))}
+        <h2>請求する伝票　${on.length}枚</h2>${list.length ? `<ul class="list">${list.map(s => { const y = !sel.off.has(s.id); return `<li><button class="row doc pickrow" data-id="${s.id}" role="checkbox" aria-checked="${y}"><span class="chk">${y ? ic('ok') : ''}</span><span class="g"><b>${md(s.date)}</b><span class="sub">${esc(s.no)}</span></span><span class="amt">${yen(S.totals(s, S.db.me.round).sub)}</span></button></li>`; }).join('')}</ul>` : '<p class="sub">この日までの伝票はありません。</p>'}
+        ${later ? `<p class="sub">このあとの日付の伝票が${later}枚あります。次の請求に回ります。</p>` : ''}
+        ${on.length ? `<div class="card"><p class="sum"><span>小計（税抜）</span><span>${yen(t.sub)}</span></p>${t.rates.map(r => `<p class="sum"><span>消費税（${r.rate}%）</span><span>${yen(r.tax)}</span></p>`).join('')}</div>` : ''}
+        <div id="bar" class="glass"><div class="tot"><span class="sub">合計（税込）</span><strong>${yen(t.total)}</strong></div><button class="btn main" data-a="make"${on.length ? '' : ' disabled'}>請求書を作る</button></div>`;
+      main.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.id) { sel.off.has(b.dataset.id) ? sel.off.delete(b.dataset.id) : sel.off.add(b.dataset.id); const y = scrollY; draw(); scrollTo(0, y); }
+        if (b.dataset.a === 'make') { const today = S.ymd(), n = L.invoiceFrom(on, sel.end < today ? sel.end : on.at(-1).date > today ? on.at(-1).date : today); sel = null;
+          if (n.status === 'draft') { S.startEdit(n, true, true); save(); return swap('#/edit/' + n.id); } save(); swap('#/view/' + n.id); toast('請求書を作りました'); } };
+    };
+    draw();
+    main.onchange = e => { const k = e.target.dataset.k, v = e.target.value;
+      if (k === 'key') return swap('#/bill/' + encodeURIComponent(v));
+      if (k === 'close') { if (cust) { cust.close = v; save(); } else toast('締め日は、得意先に登録すると覚えられます'); return bill(key); }
+      if (k === 'end') { sel.end = v; draw(); } };
+  }
+
+  // ---- お金 ----
+  function money() {
+    head('お金'); const bs = L.balances(), ms = L.sales(), sum = bs.reduce((a, b) => a + b.total, 0), year = S.ymd().slice(0, 4);
+    main.innerHTML = `${hero('まだ受け取っていないお金', sum)}
+      <h2>得意先ごと</h2>${bs.length ? `<ul class="list">${bs.map(b => row(acct(b.key), b.name, split(b), b.total)).join('')}</ul>` : '<p class="sub">受け取っていないお金はありません。</p>'}
+      <h2>月ごとの売上（税抜）</h2>${ms.length ? `<ul class="list">${ms.map(m => { const [y, n] = m.month.split('-'); return `<li><div class="row doc plain"><span class="g"><b>${y === year ? '' : y + '年'}${+n}月</b><span class="sub">${[m.credit && `掛売り・請求書 ${yen(m.credit)}`, m.cash && `その場で集金 ${yen(m.cash)}`].filter(Boolean).map(nb).join('<br>')}</span></span><span class="e"><span class="amt">${yen(m.credit + m.cash)}</span></span></div></li>`; }).join('')}</ul><p class="sub foot">納品した月で数えています。</p>` : '<p class="sub">伝票や請求書を作ると、ここに出ます。</p>'}`;
+  }
+
+  // ---- 得意先ごとのお金 ----
+  function account(key) {
+    const c = S.db.customers.find(x => x.id === key), docs = S.db.docs.filter(d => L.keyOf(d) === key); if (!c && !docs.length) return swap('#/money');
+    const b = L.balances().find(x => x.key === key), wait = L.waiting().filter(d => L.keyOf(d) === key).sort((a, b) => a.date.localeCompare(b.date)), slips = L.unbilled(key), made = docs.filter(d => d.kind === 'invoice' && d.status === 'made');
+    const pays = docs.flatMap(d => (d.payments || []).map(p => ({ d, p }))).sort((a, b) => b.p.date.localeCompare(a.p.date)).slice(0, 20);
+    head(c?.name || docs[0].customer.name, '#/money');
+    main.innerHTML = `${hero('まだ受け取っていないお金', b?.total || 0)}
+      ${wait.length ? `<button class="btn main" data-a="pay">入金を記録する</button><h2>入金待ちの請求書</h2><ul class="list">${wait.map(d => row('#/view/' + d.id, d.no, `${nb(md(d.date))}・${nb('期限 ' + md(d.due))}`, L.restOf(d), L.paidOf(d) ? '<span class="tag sent">一部入金</span>' : '')).join('')}</ul>` : ''}
+      ${made.length ? `<h2>まだ送っていない請求書</h2><ul class="list">${made.map(d => row('#/view/' + d.id, d.no, nb(md(d.date)), L.totalOf(d))).join('')}</ul>` : ''}
+      ${slips.length ? `<h2>まだ請求していない伝票</h2><ul class="list">${slips.map(d => row('#/view/' + d.id, md(d.date), esc(d.no), L.totalOf(d))).join('')}</ul><a class="btn" href="#/bill/${encodeURIComponent(key)}">伝票から請求書を作る</a>` : ''}
+      ${pays.length ? `<h2>受け取ったお金</h2><ul class="list">${pays.map(({ d, p }) => row('#/view/' + d.id, md(p.date), `${esc(p.how)}・${nb('請求書 ' + d.no)}`, p.amount)).join('')}</ul>` : ''}
+      ${c ? `<h2>この得意先の決まりごと</h2>${form(field('締め日', 'close', c.close || 'end', { opts: L.CLOSE }), field('売り方', 'pay', c.pay || '', { opts: [['', '前回と同じ'], ['credit', '掛売り'], ['cash', 'その場で集金']] }))}<p class="sub foot">伝票を書くときと請求書を作るときに、はじめから選ばれます。</p>` : ''}`;
+    if (c) bind(main, () => c, () => save());
+    main.onclick = e => { if (e.target.closest('[data-a=pay]')) payForm(wait, route); };
+  }
+
+  // ---- 入金の記録 ----
+  function payForm(invs, done, p = null) {
+    const rest = invs.reduce((a, d) => a + L.restOf(d), 0); p ||= { date: S.ymd(), amount: String(rest), how: HOW[0] };
+    modal(`<h2>入金を記録する</h2><div class="card">${invs.map(d => `<p class="sum"><span>請求書 ${nb(d.no)}</span><span>${yen(L.restOf(d))}</span></p>`).join('')}${invs.length > 1 ? `<p class="sum b"><span>合計</span><span>${yen(rest)}</span></p>` : ''}</div>
+      ${form(field('入金日', 'date', p.date, { type: 'date' }), field('金額', 'amount', p.amount, { mode: 'numeric', ph: '0', calc: 1 }), field('受け取り方', 'how', p.how, { opts: HOW.map(h => [h, h]) }))}${invs.length > 1 ? '<p class="sub foot">古い請求書から順に入金済みにします。</p>' : ''}${CANCEL}<button class="btn main" data-x="ok">記録する</button>`, {
+      cancel: () => { }, ok: () => { const n = S.num(p.amount);
+        if (!p.date) { toast('入金日を入れてください'); return false; }
+        if (!Number.isInteger(n) || n <= 0) { toast('金額を数字で入れてください'); return false; }
+        if (n > rest) { toast(`残りの${yen(rest)}より多い金額です`); return false; }
+        L.pay(invs, { date: p.date, amount: n, how: p.how }); save();
+        const short = invs.filter(d => L.restOf(d) > 0); if (invs.length > 1 || !short.length) { done(); toast('入金を記録しました'); return; }
+        modal(`<h2>残りの${yen(L.restOf(short[0]))}はどうしますか？</h2><p>振込手数料が引かれていたときなどは、これで終わりにできます。</p><button class="btn main" data-x="wait">あとで受け取る</button><button class="btn" data-x="end">これで入金済みにする</button>`,
+          { wait: () => { done(); }, end: () => { short[0].closed = true; short[0].status = 'done'; save(); done(); } }, ''); dlgLeave(done); return false; } }, '');
+    bind($('#dlg'), () => p);
+  }
+  const dlgLeave = fn => { $('#dlg').leave = () => { fn(); }; };
+
+  // ---- できあがりの画面の「いまの状態」 ----
+  // 請求書: 受け取った分と残りを出す
+  function invoiceBox(d) {
+    const ps = d.payments || [], t = L.totalOf(d), gap = t - L.paidOf(d), slips = new Set(d.lines.map(l => l.slip).filter(Boolean)).size;
+    return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${slips ? `<p class="sub">伝票${slips}枚から作りました</p>` : ''}
+      ${ps.length ? `<div class="pays">${ps.map(p => `<button class="payrow" data-pay="${p.id}"><span>${nb(md(p.date))} ${esc(p.how)}</span><span>${yen(p.amount)}</span></button>`).join('')}<p class="sum b"><span>${d.status === 'done' ? (gap > 0 ? '差し引き' : '残り') : '残り'}</span><span>${yen(Math.max(0, gap))}</span></p></div>` : ''}
+      ${d.status === 'made' ? '<button class="btn" data-s="sent">送付済みにする</button>' : ''}${d.status !== 'done' ? `<button class="btn${d.status === 'sent' ? '' : ' ghost'}" data-pay="new">入金を記録する</button>` : ''}
+      ${d.status === 'sent' && !ps.length ? '<button class="btn ghost" data-s="made">「作成済み」に戻す</button>' : ''}${d.status === 'done' && (!ps.length || gap > 0) ? '<button class="btn ghost" data-s="sent">「送付済み」に戻す</button>' : ''}`;
+  }
+  function slipBox(d) {
+    const inv = S.billedBy(d), cash = L.isCash(d);
+    return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${inv ? `<a class="btn" href="#/${inv.status === 'draft' ? 'edit' : 'view'}/${inv.id}">請求書 ${esc(inv.no)} を見る</a>` : cash
+      ? `${S.totals(d, S.db.me.round).sub >= 50000 ? '<p class="sub">紙で渡すときは、税抜5万円以上なので収入印紙が必要です。</p>' : ''}<button class="btn ghost" data-setpay="credit">「掛売り」に変える</button>`
+      : `<a class="btn" href="#/bill/${encodeURIComponent(L.keyOf(d))}">請求書を作る</a><button class="btn ghost" data-setpay="cash">「その場で集金」に変える</button>`}`;
+  }
+  // 状態の欄の中のボタン。扱ったら true
+  function boxClick(b, d, redraw) {
+    if (b.dataset.setpay) { d.pay = b.dataset.setpay; d.updated = Date.now(); save(); redraw(); toast(d.pay === 'cash' ? '「その場で集金」にしました' : '「掛売り」にしました'); return true; }
+    if (b.dataset.pay === 'new') { payForm([d], redraw); return true; }
+    if (b.dataset.pay) { const p = d.payments.find(x => x.id === b.dataset.pay); ask(`${md(p.date)}の入金 ${yen(p.amount)} を取り消しますか？`, '取り消す', () => { L.unpay(d, p.id); save(); redraw(); }); return true; }
+    return false;
+  }
+
+  // 請求書に入っている伝票を、直したり消したりしようとしたとき
+  const locked = d => { const inv = S.billedBy(d); if (!inv) return false;
+    modal(`<h2>請求書に入っている伝票です</h2><p>請求書 ${nb(inv.no)} に入っています。直すには、先に請求書の商品の一覧から、この伝票を外してください。</p><button class="btn main" data-x="go">請求書を開く</button>`, { go: () => { go(`#/${inv.status === 'draft' ? 'edit' : 'view'}/${inv.id}`); } }); return true; };
+  // 請求書の入力画面で、伝票から入った行を押したとき
+  function slipLine(d, l, after) {
+    const ls = d.lines.filter(x => x.slip === l.slip);
+    modal(`<h2>伝票 ${nb(l.ref)}</h2><ul class="list">${ls.map(x => `<li class="row"><b>${esc(x.name)}</b><span class="sub">${esc(x.qty)}${esc(x.unit)} × ${(S.num(x.price) || 0).toLocaleString('ja-JP')}円　税${x.tax}%</span></li>`).join('')}</ul><p>この伝票の中身は、ここでは直せません。直すときは、いったん外してから伝票を直してください。</p><button class="btn danger" data-x="off">この伝票を請求書から外す</button>`,
+      { off: () => { d.lines = d.lines.filter(x => x.slip !== l.slip); after(); } });
+  }
+  // 手入力の請求書で、同じ得意先に未請求の伝票があれば知らせる(入れ忘れと二重の請求を防ぐ)
+  const slipNote = d => { const n = d.customer.name.trim() ? L.unbilled(L.keyOf(d)).length : 0; return n ? `<div class="note"><p>この得意先には、まだ請求していない伝票が${n}枚あります。</p><button class="btn" data-a="slips">伝票を入れる</button></div>` : ''; };
+
+  function more() {
+    head('その他'); const li = (h, i, t) => `<li><a class="row go" href="${h}">${ic(i)}<b class="g">${t}</b>${ic('next')}</a></li>`;
+    main.innerHTML = `<ul class="list">${li('#/customers', 'people', '得意先')}${li('#/products', 'box', '商品')}${li('#/settings', 'gear', '設定・バックアップ')}</ul>`;
+  }
+  return { chooseInvoice, bill, money, account, invoiceBox, slipBox, boxClick, locked, slipLine, slipNote, more };
+}
