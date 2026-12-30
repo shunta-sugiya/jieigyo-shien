@@ -7,6 +7,8 @@ const blank = () => ({
   customers: [], products: [], docs: [], lastBackup: '',
   editing: null, // 入力中の書類 { id, isNew, before }。before は直す前の内容。アプリが閉じても残し、続きや「破棄」に使う
   gone: [], // 削除した書類の番号('invoice|2026-003')。同じ番号を次の書類に使わないために残す
+  backupMark: '', backupLater: 0, // 前回のバックアップの中身の印と、「あとで」のお知らせを出さない期限(backup.js)
+  stamp: null, arts: {}, // 印の設定と、書類に載せた印(stamp.js)。doc.stamp が arts を指す
   custSort: 'kana', // 得意先の並び順。'kana' ふりがな順、'name' 宛先名順
   taxRule: null, // 食品の税率の期間を「設定」で変えたときだけ入る。null なら下の FOOD_TAX を使う
 });
@@ -48,7 +50,7 @@ export function newDoc(kind) {
   const t = ymd();
   return { id: uid(), kind, no: nextNo(kind, t), date: t, due: dueOf(kind, t),
     customer: { name: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' },
-    lines: [], note: '', status: 'draft', updated: Date.now() };
+    lines: [], note: '', stamp: (db.stamp?.use ?? 'on') === 'on', status: 'draft', updated: Date.now() };
 }
 
 // まだ送っていない書類

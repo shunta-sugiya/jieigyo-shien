@@ -1,6 +1,9 @@
 import * as S from './store.js';
 import { telHyphen, zipHyphen } from './tel.js';
 import { decode, parseCards, same, gaps } from './vcf.js';
+import * as B from './backup.js';
+import * as T from './stamp.js';
+import { stampSettings } from './stampset.js';
 import { loadFonts, layout, toSVG, toPDF, missing } from './paper.js';
 const $ = s => document.querySelector(s), main = $('#main'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -8,7 +11,7 @@ const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const { KIND, yen, jpDate } = S;
 // アプリの版。公開のたびに、sw.js の VERSION と一緒に上げる(違うと新しい版が取り込まれない)
-const VERSION = 8, RELEASED = '2026-12-30';
+const VERSION = 9, RELEASED = '2026-12-30';
 let reg = null, stale = false, asked = false, checked = Date.now();
 const I = { doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', box: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   send: '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>', fax: '<path d="M7 9V3h10v6M4 9h16v10H4zM8 13h4M8 16h4M16 13v3"/>', print: '<path d="M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z"/>', save: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>', plus: '<path d="M12 5v14M5 12h14"/>', next: '<path d="M9 5l7 7-7 7"/>', back: '<path d="M15 5l-7 7 7 7"/>', calc: '<path d="M5 3h14v18H5zM8 6.500h8v3H8zM8.500 13h.01M12 13h.01M15.500 13h.01M8.500 17h.01M12 17h.01M15.500 17h.01"/>', edit: '<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/>', copy: '<path d="M8 8h12v12H8zM16 8V4H4v12h4"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>', swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/>' };
@@ -39,6 +42,8 @@ const grow = t => { t.style.height = 'auto'; if (t.scrollHeight) t.style.height 
 // ボタンの文字は1行に収める。はみ出す分だけ小さくし、小さくなりすぎるときだけ折り返す
 function fitButtons() { document.querySelectorAll('.btn,.new').forEach(b => { if (!b.offsetWidth) return; b.style.fontSize = ''; b.style.whiteSpace = 'nowrap'; const c = getComputedStyle(b), r = document.createRange(); r.selectNodeContents(b);
   const room = b.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), k = room / r.getBoundingClientRect().width; if (k < .56) b.style.whiteSpace = ''; else if (k < 1) b.style.fontSize = parseFloat(c.fontSize) * k * .985 + 'px'; }); }
+// 固定した見出しの高さ。その下に固定する検索欄や、入力欄への移動に使う
+new ResizeObserver(() => document.documentElement.style.setProperty('--hh', $('#top').offsetHeight + 'px')).observe($('#top'), { box: 'border-box' });
 new MutationObserver(fitButtons).observe(document.body, { childList: true, subtree: true }); addEventListener('resize', fitButtons);
 new ResizeObserver(() => { fitLayout(); fitButtons(); }).observe(probe); addEventListener('resize', fitLayout); fitLayout();
 
@@ -220,14 +225,14 @@ function home() {
   S.db.docs = S.db.docs.filter(d => !(d.status === 'draft' && !d.kept && !d.customer.name.trim() && !S.filled(d).length && !d.note.trim()));
   if (n !== S.db.docs.length) save();
   head('請求書・見積書');
-  const stale = S.db.docs.length && (Date.now() - (Date.parse(S.db.lastBackup) || Math.min(...S.db.docs.map(d => d.updated)))) > 30 * 864e5;
+  const stale = B.due();
   const odd = S.db.docs.filter(d => S.isOpen(d) && S.taxIssues(d).length);
   const unpaid = S.db.docs.filter(d => d.kind === 'invoice' && d.status === 'sent');
   main.innerHTML = `${isIOS && !standalone ? `<div class="note warn"><b>最初にホーム画面へ追加してください</b><ol><li>Safariの「…」を押し、「共有」を選ぶ（「…」がなければ、四角から上向き矢印のボタンを押す）</li><li>「ホーム画面に追加」を選ぶ（見当たらなければ、上に動かして「その他」を押す）</li><li>ホーム画面の「請求書」から開き直す</li></ol><p class="sub">このまま入力した内容は、ホーム画面のアプリには引き継がれません。</p></div>` : ''}
   ${!S.db.me.name.trim() ? `<div class="note"><p><b>はじめに、自分の情報を入れてください。</b><br>屋号・住所・振込先が、書類に自動で入ります。</p><a class="btn main" href="#/settings">自分の情報を入れる</a></div>` : ''}
   ${unpaid.length ? hero(`入金待ち　${unpaid.length}件`, unpaid.reduce((a, d) => a + S.totals(d, S.db.me.round).total, 0)) : ''}
   <div class="make"><button class="new" data-new="invoice">${ic('plus')}請求書を作る</button><button class="new alt" data-new="quote">${ic('plus')}見積書を作る</button></div>
-  ${stale ? '<div class="note"><p>控え（バックアップ）を30日以上とっていません。</p><a class="btn" href="#/settings">設定でバックアップする</a></div>' : ''}
+  ${stale ? `<div class="note" id="bknote"><b>バックアップを保存しましょう</b><p>${stale.first ? 'まだ一度も保存していません。' : `前回から${stale.days}日たち、そのあとに変わった内容があります。`}iPhoneが壊れたり、なくしたりすると、書類も一緒になくなります。</p><button class="btn main" data-bk="now">保存する</button><button class="btn ghost" data-bk="later">あとで</button></div>` : ''}
   ${odd.length ? `<div class="note warn"><b>税率を確かめてほしい書類があります</b><ul>${odd.map(d => `<li><a href="#/edit/${d.id}">${esc(d.customer.name || '宛先未入力')}（${KIND[d.kind]} ${esc(d.no)}）</a></li>`).join('')}</ul></div>` : ''}
   ${S.db.docs.length ? `<div class="h2row"><h2>作った書類</h2><button class="tidy" data-tidy aria-pressed="${tidy}">${tidy ? '終わる' : '削除する'}</button></div>${tidy ? '<p class="sub">削除する書類を押してください。</p>' : ''}<div class="seg">${[['all', 'すべて'], ['quote', '見積書'], ['invoice', '請求書']].map(([k, t]) => `<button data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div>
   <label class="find">${ic('search')}<input id="q" type="search" aria-label="宛先・番号・金額でさがす" placeholder="${document.body.classList.contains('lg') ? 'さがす' : '宛先・番号・金額でさがす'}" value="${esc(query)}"></label><ul class="list" id="docs"></ul>` : '<p class="sub">作った書類は、ここに並びます。</p>'}`;
@@ -242,6 +247,7 @@ function home() {
   main.oninput = e => { if (e.target.id === 'q') { query = e.target.value; draw(); } };
   main.onclick = e => { const x = tidy && e.target.closest('a.del'); if (x) { e.preventDefault(); return delRow(x.dataset.id); }
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.bk === 'now') return backupSheet(home); if (b.dataset.bk === 'later') { B.later(); $('#bknote').remove(); return toast(`${B.LATER}日後にまたお知らせします`); }
     if ('tidy' in b.dataset) { tidy = !tidy; return home(); }
     if (b.dataset.new) { const d = S.newDoc(b.dataset.new); S.db.docs.push(d); S.startEdit(d, true); save(); go('#/edit/' + d.id); }
     if (b.dataset.f) { filter = b.dataset.f; home(); } };
@@ -252,6 +258,7 @@ function edit(id) {
   const d = S.db.docs.find(x => x.id === id); if (!d) return go('#/');
   const inv = d.kind === 'invoice', r = S.db.me.round; head(KIND[d.kind], '#/'); document.body.classList.add('editing');
   if (S.db.editing?.id !== id) { S.startEdit(d); save(); }
+  const frozen = S.db.editing.before?.stamp?.id && S.db.editing.before.stamp; // 作ったときの印
   const isNew = S.db.editing.isNew, draft = d.status === 'draft';
   // 途中で戻るとき。変えていなければそのまま戻り、変えていれば選んでもらう
   const discard = () => { const e = S.db.editing; S.endEdit(); guard = null; if (e.isNew) { const back = S.removeDoc(d, false); swap('#/'); undoBar('入力を破棄しました', back); } else { S.db.docs[S.db.docs.indexOf(d)] = e.before; save(); swap(draft ? '#/' : '#/view/' + id); toast('直す前の内容に戻しました'); } };
@@ -270,13 +277,14 @@ function edit(id) {
       ${d.lines.length ? `<div class="card">${t.rates.map(x => `<p class="sum"><span>${x.rate}%対象</span><span>${yen(x.base)}</span></p><p class="sum"><span>消費税（${x.rate}%）</span><span>${yen(x.tax)}</span></p>`).join('')}</div>` : ''}
       ${taxNote(d)}
       <h2>日付と番号</h2>${form(field('発行日', 'date', d.date, { type: 'date' }), field(inv ? 'お支払期限' : '有効期限', 'due', d.due, { type: 'date' }), inv ? '' : field('納品予定日', 'deliver', d.deliver || '', { type: 'date' }), field(inv ? '請求番号' : '見積番号', 'no', d.no))}<p class="foot red" id="duemsg" role="status">${dueMsg()}</p>${inv ? '' : '<p class="sub foot">納品予定日は、食品の税率を決めるために使います。書類には載りません。</p>'}
+      ${T.config().use || d.stamp ? form(field('屋号の印', 'stamp', d.stamp?.id ? 'keep' : d.stamp ? 'new' : '', { opts: [...(frozen ? [['keep', '載せる（作ったときの印）'], ['new', 'いまの印に替えて載せる']] : [['new', '載せる']]), ['', '載せない']] })) : ''}
       <h2>備考</h2>${form(field('書類に載せる備考', 'note', d.note, { area: 3, hint: 'なくても大丈夫です' }))}
       <button class="btn danger" data-a="del">${isNew ? '入力を破棄する' : `この${KIND[d.kind]}を削除する`}</button>
       <div id="bar" class="glass"><div class="tot"><span class="sub">合計（税込）</span><strong>${yen(t.total)}</strong></div><button class="btn main" data-a="done">${draft ? '作成する' : '変更を保存'}</button></div>`;
   };
   // 見積書の日付を変えたら、「自動」の行の税率を決め直す。入力欄を作り直さないよう、離れてから描く
   let base = d.date;
-  draw(); bind(main, () => d, k => { if (k === 'date' && d.date) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); $('[data-k=due]').value = d.due; } base = d.date; } if (k === 'date' || k === 'due') $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
+  draw(); bind(main, () => d, k => { if (k === 'stamp') d.stamp = { keep: frozen, new: true }[d.stamp] || false; if (k === 'date' && d.date) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); $('[data-k=due]').value = d.due; } base = d.date; } if (k === 'date' || k === 'due') $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
   main.onchange = e => { if (e.target.matches('[data-deliver]')) { setDeliver(d, e.target.value); draw(); } else if (['date', 'deliver'].includes(e.target.dataset.k)) e.target.onblur = () => setTimeout(() => { if (location.hash.endsWith(id) && !dlg.open && !document.activeElement?.dataset?.k) draw(); }); };
   const custUse = ({ id, ...c }) => { d.customer = c; touch(); draw(); dlg.close(); };
   const pen = c => `<button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す・消す">${ic('edit')}</button>`;
@@ -368,9 +376,11 @@ async function view(id) {
       modal(`<h2>FAXで送る</h2>${no ? `<p class="sub">送り先のFAX番号</p><p class="big one" style="--n:${no.length}">${esc(no)}</p>` : none('FAX番号')}<ol class="steps"><li>この書類を印刷する${isIOS ? '（次の画面で「プリント」を選ぶ）' : ''}</li><li>固定電話のFAXに紙を入れる</li><li>${no ? '上の番号' : '相手の番号'}を押して送る</li></ol>
       <button class="btn main" data-x="pr">1　印刷する</button><button class="btn" data-x="ok">送り終わった</button>`, { pr: async () => { await printOut(); return false; }, ok: () => { if (S.isOpen(d)) setStatus('sent'); } }); } };
   try {
-    await loadFonts(); if (!location.hash.endsWith(id)) return;
+    await loadFonts(); let noStamp = ''; if (d.stamp === true) try { await T.settle(d); } catch (e) { console.warn(e.message); noStamp = e instanceof T.NoGlyph ? `印の書体に「${e.message}」がないため` : T.config().kind === 'photo' ? '印の写真がまだないため' : '印の文字を読み込めなかったため'; }
+    if (!location.hash.endsWith(id)) return;
     const pages = layout(d), bad = missing([d.customer.name, d.customer.address, d.note, S.db.me.name, S.db.me.person, S.db.me.address, S.db.me.bank, ...d.lines.map(l => l.name)].join(''));
     $('#pages').replaceChildren(...toSVG(pages)); $('#print').replaceChildren(...toSVG(pages));
+    if (noStamp) $('#pages').insertAdjacentHTML('afterbegin', `<p class="note warn">${esc(noStamp)}、屋号を文字で載せています。</p>`);
     if (bad.length) $('#pages').insertAdjacentHTML('afterbegin', `<p class="note warn">表示できない文字があります（${esc(bad.join(' '))}）。書類では「〓」になります。</p>`);
     file = new File([await toPDF(d, pages)], S.fileName(d), { type: 'application/pdf' });
     main.querySelectorAll('.act:disabled').forEach(b => b.disabled = false);
@@ -450,14 +460,18 @@ function bookForm(kind, old, done, back, removed) {
 }
 
 // ---- 設定 ----
+function backupSheet(done) {
+  modal(`<h2>バックアップを保存</h2>${B.guide}<button class="btn main" data-x="ok">保存先を選ぶ</button>`, { ok: async () => { try { if (!await B.backup()) return false; } catch (e) { console.warn(e); toast('保存できませんでした。もう一度押してください'); return false; } dlg.close(); done(); toast('バックアップを保存しました'); return false; } }, 'やめる');
+}
 function settings() {
   const me = S.db.me; head('設定');
   main.innerHTML = `<h2>自分の情報</h2>${form(field('屋号', 'name', me.name, { one: 1, hint: 'なければ氏名' }), field('氏名', 'person', me.person, { one: 1, hint: '屋号と並べて載せるとき' }))}${contact(me)}
     <h2>請求書に載せる内容</h2>${form(field('登録番号', 'regNo', me.regNo, { ph: 'T1234567890123' }), field('振込先', 'bank', me.bank, { area: 3, ph: '〇〇銀行 〇〇支店\n普通 1234567\nカブシキガイシャ〇〇' }), field('1円未満の端数', 'round', me.round, { opts: [['floor', '切り捨て'], ['round', '四捨五入'], ['ceil', '切り上げ']] }))}<p class="sub foot" id="reg"></p>
+    <h2>印</h2><div id="stamp"></div>
     <h2>食品の消費税</h2><div id="rule"></div>
-    <h2>バックアップ</h2><div class="card"><p>書類のデータは、この端末の中だけにあります。機種変更や故障に備えて、ときどき保存してください。</p><p class="sub">前回の保存：${S.db.lastBackup ? jpDate(S.db.lastBackup) : 'まだありません'}</p><button class="btn main" data-a="bk">バックアップを保存する</button><label class="btn">バックアップから戻す<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
+    <h2>バックアップ</h2><div class="card"><p>書類のデータは、この端末の中だけにあります。機種変更や故障に備えて、ときどき保存してください。</p><p class="sub">前回の保存：${S.db.lastBackup ? jpDate(S.db.lastBackup) : 'まだありません'}</p><button class="btn main" data-a="bk">バックアップを保存</button><label class="btn">バックアップから戻す<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
     <h2>アプリの版</h2><div class="card"><p>いまの版：${VERSION}（${jpDate(RELEASED)}）</p><p class="sub" id="ver">${newer() ? '新しい版があります。' : ''}</p><button class="btn" id="chk">${newer() ? '更新する' : '更新を確認する'}</button></div>`;
-  $('#chk').onclick = checkUpdate;
+  $('#chk').onclick = checkUpdate; let stampTimer; const drawStamp = stampSettings($('#stamp'), { form, field, esc, toast, save, modal, CANCEL, dlg });
   const rule = () => { const r = S.taxRule(), own = !!S.db.taxRule, n = S.db.docs.filter(d => S.isOpen(d) && S.taxIssues(d).length).length;
     $('#rule').innerHTML = `${form(field('期間中の税率', 'rate', r.rate, { opts: [...Array(9).keys()].map(x => [x, x + '%']) }), field('始まる日', 'from', r.from, { type: 'date' }), field('終わる日', 'to', r.to, { type: 'date' })).replaceAll('data-k=', 'data-r=')}<p class="sub foot" id="rulemsg">${jpSpan(r)}に納品する食品は${r.rate}%、その前後は${S.FOOD_BASE}%で計算します。${own ? '期間を手で変えています。' : '制度が変わったときは、アプリの更新でも直ります。'}作った書類の税率は変わりません。</p>${own ? `<button class="btn" id="rule0">元の期間に戻す</button>` : ''}${n ? `<div class="note warn"><b>送る前の書類${n}件で、税率がこの期間と合いません</b><a class="btn" href="#/">書類を確かめる</a></div>` : ''}`; };
   rule();
@@ -466,12 +480,8 @@ function settings() {
     if (!r.from || !r.to || r.from > r.to) { $('#rulemsg').textContent = '始まる日と終わる日を確かめてください。正しい期間になるまで、前の設定のまま計算します。'; return; }
     S.setTaxRule(r); save(); const at = document.activeElement?.dataset?.r; if (at && at !== 'rate') document.activeElement.onblur = rule; else rule(); };
   const reg = () => { const v = me.regNo.trim(); $('#reg').textContent = v && !/^T\d{13}$/.test(v.normalize('NFKC')) ? '登録番号は「T」と数字13桁です。ご確認ください。' : '登録番号は、インボイスの登録をしている場合だけ入れてください。'; }; reg();
-  bind(main, () => me, k => { if (k === 'regNo') { me.regNo = me.regNo.normalize('NFKC').trim(); reg(); } save(); });
-  main.onclick = async e => { if (!e.target.closest('[data-a=bk]')) return;
-    const f = new File([JSON.stringify({ ...S.db, lastBackup: S.ymd() })], `請求書アプリ_バックアップ_${S.ymd()}.json`, { type: 'application/json' }); let can = false; try { can = isIOS && navigator.canShare?.({ files: [f] }); } catch { }
-    if (can) { try { await navigator.share({ files: [f] }); } catch (x) { if (x.name !== 'AbortError') toast('保存できませんでした'); return; } }
-    else { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
-    S.db.lastBackup = S.ymd(); save(); toast('バックアップを保存しました'); settings(); };
+  bind(main, () => me, k => { if (k === 'name') { clearTimeout(stampTimer); stampTimer = setTimeout(() => $('#stamp') && !dlg.open && drawStamp(), 600); } if (k === 'regNo') { me.regNo = me.regNo.normalize('NFKC').trim(); reg(); } save(); });
+  main.onclick = e => { if (e.target.closest('[data-a=bk]')) backupSheet(settings); };
   $('#rs').onchange = async e => { const f = e.target.files[0]; if (!f) return; e.target.value = '';
     try { const x = S.normalize(JSON.parse(await f.text())); ask(`いまのデータを、バックアップ（書類${x.docs.length}件）に置き換えますか？`, '置き換える', () => { toast(S.replaceAll(x) ? '戻しました' : '保存できませんでした'); settings(); }); }
     catch { toast('このファイルは読み込めませんでした'); } };
@@ -497,6 +507,8 @@ addEventListener('storage', () => { S.reload(); if (!location.hash.startsWith('#
 navigator.storage?.persist?.().catch(() => { });
 // 入力中にアプリが閉じていたら、続きから開く
 if (S.edited() && (location.hash || '#/') === '#/') { history.replaceState(null, '', '#/edit/' + S.db.editing.id); route(); toast('入力の続きから開きました'); } else route();
+// 印の形を先に作っておき、電波のない所でも書類に載せられるようにする
+if (T.config().use) T.ensure().catch(() => { });
 // ---- アプリの更新 ---- 新しい版は裏で取り込んでおき、「更新する」を押したときだけ切り替える
 function newer() { return stale || !!(reg?.waiting && navigator.serviceWorker.controller); }
 function showUpdate() { const u = $('#upd'); if (newer() && !u.innerHTML) { u.innerHTML = '<b>新しい版があります</b><button class="btn main">更新する</button>'; u.firstElementChild.nextSibling.onclick = applyUpdate; }
