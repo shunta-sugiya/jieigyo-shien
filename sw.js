@@ -1,6 +1,6 @@
 // 電波がなくても使えるようにする。中身を変えたら APP の番号を上げる
-const APP = 'app-5', FONT = 'font-1';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'paper.js', 'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
+const APP = 'app-6', FONT = 'font-1';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'paper.js', 'tel.js', 'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
 const FONTS = ['fonts/BIZUDPGothic-Regular.ttf', 'fonts/BIZUDPGothic-Bold.ttf'];
 self.addEventListener('install', e => e.waitUntil((async () => {
   await (await caches.open(APP)).addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
