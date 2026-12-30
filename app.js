@@ -1,11 +1,15 @@
 import * as S from './store.js';
 import { telHyphen, zipHyphen } from './tel.js';
+import { decode, parseCards, same, gaps } from './vcf.js';
 import { loadFonts, layout, toSVG, toPDF, missing } from './paper.js';
 const $ = s => document.querySelector(s), main = $('#main'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const { KIND, yen, jpDate } = S;
+// アプリの版。公開のたびに、sw.js の VERSION と一緒に上げる(違うと新しい版が取り込まれない)
+const VERSION = 8, RELEASED = '2026-12-30';
+let reg = null, stale = false, asked = false, checked = Date.now();
 const I = { doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', box: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   send: '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>', fax: '<path d="M7 9V3h10v6M4 9h16v10H4zM8 13h4M8 16h4M16 13v3"/>', print: '<path d="M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z"/>', save: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>', plus: '<path d="M12 5v14M5 12h14"/>', next: '<path d="M9 5l7 7-7 7"/>', back: '<path d="M15 5l-7 7 7 7"/>', calc: '<path d="M5 3h14v18H5zM8 6.500h8v3H8zM8.500 13h.01M12 13h.01M15.500 13h.01M8.500 17h.01M12 17h.01M15.500 17h.01"/>', edit: '<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/>', copy: '<path d="M8 8h12v12H8zM16 8V4H4v12h4"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>', swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/>' };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -144,13 +148,37 @@ dlg.addEventListener('click', e => { const b = e.target.closest('[data-calc]'); 
 // ---- 登録した宛先・商品から選ぶ ----
 const RECENT = 5, meta = (kind, o) => kind === 'customers' ? esc([telHyphen(o.tel), o.address].filter(Boolean).join('　')) : `${(S.num(o.price) || 0).toLocaleString('ja-JP')}円／${esc(o.unit)}`;
 const finder = (id, ph) => `<label class="find">${ic('search')}<input id="${id}" type="search" aria-label="${ph}" placeholder="${ph}" autocomplete="off"></label>`;
-const match = (o, q) => !q || S.plain([o.name, o.address, o.tel, o.fax].filter(Boolean).join('|')).includes(q);
+// 得意先が増えたら、見出しと、見出しへ飛ぶボタンを出す。漢字で始まる名前は読みがわからないので、最初の漢字ごとにまとめる
+const GROUP = 20, HEADS = [...'あかさたなはまやらわ英漢'], HEAD = { 英: '英字・数字', 漢: '漢字' };
+const collate = new Intl.Collator('ja', { numeric: true });
+function sections(kind, items) { if (kind !== 'customers' || S.db.customers.length <= GROUP) return null;
+  const g = new Map(HEADS.map(h => [h, []])); for (const o of items) { const k = S.sortKey(o, S.db.custSort === 'name'); g.get(S.sortHead(k)).push([k, o]); }
+  for (const v of g.values()) v.sort((a, b) => collate.compare(a[0], b[0]) || collate.compare(a[1].name, b[1].name)); return g; }
+function rowsHTML(kind, items, row) { const g = sections(kind, items); if (!g) return items.map(row).join('');
+  const hd = (h, t) => `<li class="hd" data-h="${esc(h)}">${esc(t)}</li>`, rows = v => v.map(([, o]) => row(o)).join('');
+  return [...g].filter(([, v]) => v.length).map(([h, v]) => { if (h !== '漢') return hd(h, HEAD[h] || h) + rows(v);
+    const by = new Map(); for (const x of v) { const c = [...x[0]][0]; by.has(c) ? by.get(c).push(x) : by.set(c, [x]); }
+    return hd(h, HEAD[h]) + (by.size > 5 ? `<li class="jump kj">${[...by.keys()].map(c => `<button type="button" data-j="漢${c}">${c}</button>`).join('')}</li>` : '') + [...by].map(([c, v]) => hd('漢' + c, c) + rows(v)).join(''); }).join(''); }
+const sortBar = kind => kind === 'customers' && S.db.customers.length > GROUP ? `<div class="seg sort">${[['kana', 'ふりがな順'], ['name', '宛先名順']].map(([v, t]) => `<button type="button" data-sort="${v}" aria-pressed="${S.db.custSort === v}">${t}</button>`).join('')}</div>` : '';
+const indexBar = (id, kind) => `${sortBar(kind)}<div class="idx">${finder(id, '名前でさがす')}${sortBar(kind) && `<div class="jump">${HEADS.map(h => `<button type="button" data-j="${h}">${h === '英' ? '英数' : HEAD[h] || h}</button>`).join('')}</div>`}</div>`;
+// 検索欄と見出しのボタンを、一覧(ul)につなぐ
+function wireIndex(id, ulSel, kind, items, row) {
+  const inp = $('#' + id), bar = inp.closest('.idx'), ul = $(ulSel), sort = bar.previousElementSibling?.matches('.sort') && bar.previousElementSibling;
+  const draw = () => { const w = S.plain(inp.value); ul.innerHTML = rowsHTML(kind, items.filter(o => match(o, w)), row) || '<li class="row sub">見つかりませんでした</li>'; bar.classList.toggle('q', !!w);
+    bar.querySelectorAll('[data-j]').forEach(b => { b.disabled = !ul.querySelector(`[data-h="${b.dataset.j}"]`); }); };
+  inp.oninput = e => { e.stopPropagation(); draw(); };
+  const jump = e => { const h = e.target.closest('[data-j]')?.dataset.j; if (!h) return; e.stopPropagation(); const el = [...ul.querySelectorAll('.hd')].find(x => x.dataset.h === h), y = el.getBoundingClientRect().top - bar.offsetHeight, top = parseFloat(getComputedStyle(bar).top) || 0;
+    if (dlg.contains(ul)) dlg.scrollTop += y - dlg.getBoundingClientRect().top - top; else scrollBy(0, y - top); };
+  bar.onclick = ul.onclick = jump;
+  if (sort) sort.onclick = e => { const v = e.target.closest('[data-sort]')?.dataset.sort; if (!v) return; e.stopPropagation(); S.db.custSort = v; save(); sort.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.sort === v)); draw(); };
+  draw();
+}
+const match = (o, q) => !q || S.plain([o.name, o.kana, o.address, o.tel, o.fax].filter(Boolean).join('|')).includes(q);
 // 全件の一覧を最前面に出す。閉じると、元の入力画面(back)に戻る
 function pickAll(kind, pick, back, pen = () => '', fix) {
   const all = S.byRecent(kind), word = kind === 'customers' ? '宛先' : '商品';
-  modal(`<h2>${word}を選ぶ</h2>${finder('pq', '名前でさがす')}<ul class="list" id="pl"></ul>`, { c: b => { pick(all.find(o => o.id === b.dataset.id)); return false; }, fix: b => fix(b.dataset.id, () => pickAll(kind, pick, back, pen, fix)) }, '戻る');
-  const draw = () => { const q = S.plain($('#pq').value), xs = all.filter(o => match(o, q)); $('#pl').innerHTML = xs.map(o => `<li><button class="row" data-x="c" data-id="${o.id}"><b>${esc(o.name)}</b><span class="sub">${meta(kind, o)}</span></button>${pen(o)}</li>`).join('') || '<li class="row sub">見つかりませんでした</li>'; };
-  draw(); $('#pq').oninput = draw; dlg.leave = () => { back(); return false; };
+  modal(`<h2>${word}を選ぶ</h2>${indexBar('pq', kind)}<ul class="list" id="pl"></ul>`, { c: b => { pick(all.find(o => o.id === b.dataset.id)); return false; }, fix: b => fix(b.dataset.id, () => pickAll(kind, pick, back, pen, fix)) }, '戻る');
+  wireIndex('pq', '#pl', kind, all, o => `<li><button class="row" data-x="c" data-id="${o.id}"><b>${esc(o.name)}</b><span class="sub">${meta(kind, o)}</span></button>${pen(o)}</li>`); dlg.leave = () => { back(); return false; };
 }
 const allBtn = (kind, x = 'all') => S.db[kind].length > RECENT ? `<button class="btn" data-x="${x}">すべてから選ぶ（${S.db[kind].length}件）</button>` : '';
 const hero = (t, n) => `<section class="hero"><span>${t}</span><strong style="--n:${yen(n).length}">${yen(n)}</strong></section>`;
@@ -165,6 +193,23 @@ function askDelete(d, after) {
   const law = d.kind === 'invoice' && !S.isOpen(d) && S.db.me.regNo.trim() ? '<p>インボイスの登録をしている場合、お客さまに渡した請求書の控えは7年間残す決まりです。</p>' : '';
   modal(`<h2>この${KIND[d.kind]}を削除しますか？</h2><p><b>${esc(d.customer.name || '宛先未入力')}</b><br>${esc(d.no)}　${yen(S.totals(d, S.db.me.round).total)}</p>${law}<button class="btn danger" data-x="yes">削除する</button>`,
     { yes: () => { const back = S.removeDoc(d); after(); undoBar(`${KIND[d.kind]} ${d.no} を削除しました`, back); } }, 'やめる');
+}
+
+// 一覧の行を左にスワイプすると「削除」ボタンを出す。スワイプだけでは消さない。ほかの消し方(右上の「削除する」など)も残す
+let openRow = null;
+const closeRow = () => { const li = openRow; openRow = null; if (!li) return; const r = li.firstElementChild; r.style.transition = 'transform .2s'; r.style.transform = ''; setTimeout(() => { if (openRow !== li) li.querySelector('.swdel')?.remove(); }, 200); };
+function swipeRows(sel, del) {
+  const ul = $(sel); if (!ul) return; openRow = null; let t0 = null;
+  ul.addEventListener('touchstart', e => { const t = e.touches[0], li = e.target.closest('li'); if (openRow && openRow !== li) closeRow();
+    t0 = e.touches.length > 1 || !li || !li.querySelector('.row[data-id],.row[data-e]') || e.target.closest('.swdel') || t.clientX < 24 ? null : { x: t.clientX, y: t.clientY, li, base: openRow === li ? 1 : 0, on: false }; }, { passive: true });
+  ul.addEventListener('touchmove', e => { if (!t0) return; const t = e.touches[0], dx = t.clientX - t0.x, dy = t.clientY - t0.y, { li } = t0;
+    if (!t0.on) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; if (Math.abs(dx) < Math.abs(dy) * 1.3 || (dx > 0 && !t0.base) || !e.cancelable) { t0 = null; return; } t0.on = true;
+      if (!li.querySelector('.swdel')) { const b = document.createElement('button'); b.className = 'swdel'; b.textContent = '削除'; li.append(b); } li.classList.add('swiping'); t0.w = li.querySelector('.swdel').offsetWidth; li.firstElementChild.style.transition = 'none'; }
+    e.preventDefault(); t0.pos = Math.max(-t0.w * 1.15, Math.min(0, dx - t0.base * t0.w)); li.firstElementChild.style.transform = `translateX(${t0.pos}px)`; }, { passive: false });
+  const end = () => { const s = t0; t0 = null; if (!s?.on) return; openRow = s.li; if (s.pos < -s.w * (s.base ? .7 : .4)) { const r = s.li.firstElementChild; r.style.transition = 'transform .2s'; r.style.transform = `translateX(${-s.w}px)`; } else closeRow(); };
+  ul.addEventListener('touchend', end); ul.addEventListener('touchcancel', end);
+  // 開いているときに行を押したら、閉じるだけで中には進まない
+  ul.addEventListener('click', e => { if (e.target.closest('.swdel')) { e.preventDefault(); e.stopPropagation(); const li = e.target.closest('li'); closeRow(); return del(li); } if (openRow) { e.preventDefault(); e.stopPropagation(); closeRow(); } }, true);
 }
 
 // ---- 書類の一覧 ----
@@ -192,9 +237,10 @@ function home() {
       .sort((a, b) => b.date.localeCompare(a.date) || b.updated - a.updated);
     el.innerHTML = ds.map(d => `<li><a class="row doc${tidy ? ' del' : ''}" href="#/${d.status === 'draft' ? 'edit' : 'view'}/${d.id}" data-id="${d.id}"><span class="ava ${tidy ? 'rm' : d.kind}">${ic(tidy ? 'trash' : 'doc')}</span><span class="g"><b>${esc(d.customer.name || '（宛先未入力）')}</b><span class="sub">${KIND[d.kind]}・${nb(jpDate(d.date).replace(/^\d+年/, ''))}</span></span><span class="e"><span class="amt">${yen(S.totals(d, S.db.me.round).total)}</span>${badge(d)}</span></a></li>`).join('') || '<li class="row sub">見つかりませんでした</li>';
   };
-  draw();
+  const delRow = id => askDelete(S.db.docs.find(d => d.id === id), () => { if (!S.db.docs.length) tidy = false; const y = scrollY; home(); scrollTo(0, y); });
+  draw(); swipeRows('#docs', li => delRow(li.firstElementChild.dataset.id));
   main.oninput = e => { if (e.target.id === 'q') { query = e.target.value; draw(); } };
-  main.onclick = e => { const x = tidy && e.target.closest('a.del'); if (x) { e.preventDefault(); return askDelete(S.db.docs.find(d => d.id === x.dataset.id), () => { if (!S.db.docs.length) tidy = false; const y = scrollY; home(); scrollTo(0, y); }); }
+  main.onclick = e => { const x = tidy && e.target.closest('a.del'); if (x) { e.preventDefault(); return delRow(x.dataset.id); }
     const b = e.target.closest('button'); if (!b) return;
     if ('tidy' in b.dataset) { tidy = !tidy; return home(); }
     if (b.dataset.new) { const d = S.newDoc(b.dataset.new); S.db.docs.push(d); S.startEdit(d, true); save(); go('#/edit/' + d.id); }
@@ -335,21 +381,68 @@ async function view(id) {
 const foodAuto = p => S.isReduced(p.tax) && p.auto !== false;
 function book(kind) {
   const cust = kind === 'customers', list = S.byRecent(kind), word = cust ? '得意先' : '商品'; head(word);
-  main.innerHTML = `<button class="btn main" data-e="">${word}を登録する</button>${list.length ? `<p class="sub">押すと、直したり消したりできます。</p>` : ''}${list.length > RECENT ? finder('bq', '名前でさがす') : ''}${list.length ? `<ul class="list" id="bl">${list.map(o => `<li data-n="${o.id}"><button class="row go" data-e="${o.id}"><span class="g"><b>${esc(o.name)}</b><span class="sub">${cust ? esc([telHyphen(o.tel), o.address].filter(Boolean).join('　')) : `${(S.num(o.price) || 0).toLocaleString('ja-JP')}円／${esc(o.unit)}　${foodAuto(o) ? '食品（税率は自動）' : `税${o.tax}%`}`}</span></span>${ic('next')}</button></li>`).join('')}</ul>` : `<p class="sub">書類を作ると、使った${word}が自動でここに入ります。</p>`}`;
-  main.oninput = e => { if (e.target.id !== 'bq') return; const q = S.plain(e.target.value); list.forEach(o => { $(`#bl [data-n="${o.id}"]`).hidden = !match(o, q); }); };
+  main.innerHTML = `<button class="btn main" data-e="">${word}を登録する</button>${cust ? '<button class="btn" id="vcf">連絡先から取り込む</button>' : ''}${list.length ? `<p class="sub">押すと直せます。左にスワイプすると消せます。</p>` : ''}${list.length > RECENT ? indexBar('bq', kind) : ''}${list.length ? `<ul class="list" id="bl"></ul>` : `<p class="sub">書類を作ると、使った${word}が自動でここに入ります。</p>`}`;
+  const row = o => `<li data-n="${o.id}"><button class="row go" data-e="${o.id}"><span class="g"><b>${esc(o.name)}</b><span class="sub">${cust ? esc([telHyphen(o.tel), o.address].filter(Boolean).join('　')) : `${(S.num(o.price) || 0).toLocaleString('ja-JP')}円／${esc(o.unit)}　${foodAuto(o) ? '食品（税率は自動）' : `税${o.tax}%`}`}</span></span>${ic('next')}</button></li>`;
+  main.oninput = null; if (list.length > RECENT) wireIndex('bq', '#bl', kind, list, row); else if (list.length) $('#bl').innerHTML = rowsHTML(kind, list, row);
   main.onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; bookForm(kind, list.find(o => o.id === b.dataset.e), () => { dlg.close(); book(kind); }, () => dlg.close(), back => undoBar(`${word}を消しました`, back)); };
+  swipeRows('#bl', li => { const o = list.find(o => o.id === li.dataset.n); askRemove(kind, o, back => { dlg.close(); book(kind); undoBar(`${word}を消しました`, back); }); });
+  if (cust) $('#vcf').onclick = () => importGuide();
+}
+// 得意先・商品を消す。確かめてから消す。done には元に戻す手順を渡す
+function askRemove(kind, old, done, cancel) {
+  modal(`<h2>「${esc(old.name)}」を消しますか？</h2><p>作った書類の${kind === 'customers' ? '宛先' : '商品'}は変わりません。</p><button class="btn danger" data-x="y">消す</button>`, { y: () => { const i = S.db[kind].indexOf(old); S.db[kind].splice(i, 1); save(); done(() => { S.db[kind].splice(i, 0, old); return S.save(); }); return false; } }, 'やめる');
+  if (cancel) dlg.leave = () => { cancel(); return false; };
+}
+// ---- iPhoneの連絡先の取り込み ----
+function importGuide() {
+  modal(`<h2>iPhoneの連絡先から取り込む</h2><p>まず「連絡先」アプリでファイルに書き出し、次にここで選びます。</p>
+    <b>まとめて書き出す</b><ol class="steps"><li>「連絡先」アプリを開き、左上の「リスト」を押す</li><li>「すべての連絡先」などのリストを長く押し、「書き出す」を選ぶ</li><li>項目を選ぶ画面が出たら、そのまま「完了」を押す</li><li>「“ファイル”に保存」を選び、「保存」を押す</li></ol>
+    <b>1人だけ書き出す</b><ol class="steps"><li>「連絡先」アプリでその人を開く</li><li>下の方の「連絡先を送信」（または「連絡先を共有」）を押す</li><li>「“ファイル”に保存」を選び、「保存」を押す</li></ol>
+    <p class="sub">取り込む人は次の画面で選べます。読み込んだ内容は、このiPhoneの外には送りません。</p>
+    <button class="btn main" data-x="pick">書き出したファイルを選ぶ</button><input type="file" id="vf" accept=".vcf,text/vcard,text/x-vcard,text/directory" multiple hidden>`, { pick: () => { $('#vf').click(); return false; } });
+  $('#vf').onchange = async e => { const xs = []; try { for (const f of e.target.files) xs.push(...parseCards(decode(await f.arrayBuffer()))); } catch (x) { console.error(x); }
+    const cards = xs.filter(c => c.name); if (!cards.length) { toast('連絡先が見つかりませんでした。「連絡先」から書き出したファイルを選んでください'); e.target.value = ''; return; }
+    importList(cards.map((c, i) => ({ ...c, id: 'v' + i, on: cards.length <= 5 })), xs.length - cards.length); };
+}
+function importList(cards, skipped, top = 0, word = '') {
+  const back = () => importList(cards, skipped, 0, $('#vq')?.value || word);
+  const state = c => { const o = same(S.db.customers, c); return !o ? '' : Object.keys(gaps(o, c)).length ? `登録済みの「${esc(o.name)}」の空いている項目に足します` : `「${esc(o.name)}」として登録済みです`; };
+  modal(`<h2>取り込む人を選ぶ</h2>${skipped ? `<p class="sub">名前のない${skipped}件は除きました。</p>` : ''}${cards.length > RECENT ? finder('vq', '名前でさがす') : ''}<button class="btn" data-x="all"></button><ul class="list" id="vl">${cards.map(c => `<li data-n="${c.id}"><label class="row pickrow"><input type="checkbox" data-c="${c.id}"${c.on ? ' checked' : ''}><span class="g"><b>${esc(c.name)} ${esc(c.honor)}</b><span class="sub">${meta('customers', c) || '電話と住所はありません'}</span>${state(c) ? `<span class="sub was">${state(c)}</span>` : ''}</span></label><button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す">${ic('edit')}</button></li>`).join('')}</ul>
+    ${CANCEL}<button class="btn main" data-x="ok"></button>`, {
+    all: () => { const vis = shown(), on = vis.some(c => !c.on); vis.forEach(c => { c.on = on; dlg.querySelector(`[data-c="${c.id}"]`).checked = on; }); count(); return false; },
+    fix: b => { importEdit(cards.find(c => c.id === b.dataset.id), back); return false; },
+    cancel: () => { }, ok: () => { const before = JSON.stringify(S.db.customers); let add = 0, fill = 0;
+      for (const c of cards.filter(c => c.on)) { const o = same(S.db.customers, c), { name, kana, honor, zip, address, tel, fax, email } = c;
+        if (o) { const g = gaps(o, c); if (Object.keys(g).length) { Object.assign(o, g); fill++; } } else { S.db.customers.push({ id: S.uid(), name, kana, honor, zip, address, tel, fax, email }); add++; } }
+      save(); book('customers'); undoBar(add || fill ? [add && `${add}件を登録`, fill && `${fill}件に足りない項目を追加`].filter(Boolean).join('、') + 'しました' : '新しく足す内容はありませんでした', () => { S.db.customers = JSON.parse(before); return S.save(); }); } }, '');
+  const shown = () => { const w = S.plain($('#vq')?.value); return cards.filter(c => match(c, w)); };
+  const count = () => { const n = cards.filter(c => c.on).length, b = dlg.querySelector('[data-x=ok]'), v = shown(); b.textContent = n ? `${n}件を登録` : '登録する'; b.disabled = !n; dlg.querySelector('[data-x=all]').textContent = v.every(c => c.on) ? 'すべて外す' : `すべて選ぶ（${v.length}件）`; };
+  dlg.onchange = e => { const c = cards.find(c => c.id === e.target.dataset.c); if (c) { c.on = e.target.checked; count(); } };
+  const draw = () => { const v = new Set(shown().map(c => c.id)); dlg.querySelectorAll('#vl li').forEach(li => { li.hidden = !v.has(li.dataset.n); }); count(); };
+  if ($('#vq')) { $('#vq').value = word; $('#vq').oninput = draw; } draw(); dlg.scrollTop = top;
+}
+// 取り込む前に直す。会社名と個人名のどちらを宛先にするかも選べる
+function importEdit(c, back) {
+  const top = dlg.scrollTop, w = $('#vq')?.value || ''; const ret = () => { back(); dlg.scrollTop = top; if ($('#vq')) { $('#vq').value = w; $('#vq').dispatchEvent(new Event('input')); } };
+  const start = JSON.stringify(c);
+  const open = () => { modal(`<h2>取り込む内容</h2>${c.org && c.person ? `<button class="btn" data-x="swap">${c.name === c.org ? '個人名' : '会社名'}を宛先にする</button>` : ''}${form(field('名前', 'name', c.name, { one: 1, ph: '入力' }), field('ふりがな', 'kana', c.kana, { one: 1, hint: '五十音順に並べるため' }), field('敬称', 'honor', c.honor, { opts: HONOR }))}${contact(c)}${CANCEL}<button class="btn main" data-x="ok">決定</button>`, {
+    swap: () => { const p = c.name === c.org; c.name = p ? c.person : c.org; c.kana = p ? c.personKana : c.orgKana; c.honor = p ? '様' : '御中'; open(); return false; },
+    ok: () => { if (!c.name.trim()) { toast('名前を入れてください'); return false; } c.on = true; ret(); return false; }, cancel: () => { if (JSON.stringify(c) === start) { ret(); return false; } askDrop(() => { }, open); dlg.onclick = drop; return false; } }, '');
+    bind(dlg, () => c); dlg.leave = () => { if (c.name.trim()) ret(); else toast('名前を入れてください'); return false; }; };
+  const drop = e => { const x = e.target.closest('[data-x]')?.dataset.x; if (x === 'y') { Object.assign(c, JSON.parse(start)); ret(); } else if (x) open(); };
+  open();
 }
 // 登録と修正。書類の宛先を選ぶ画面からも使う。done は保存か削除のあと、back は変えずに閉じるとき
 function bookForm(kind, old, done, back, removed) {
   const cust = kind === 'customers', word = cust ? '得意先' : '商品';
-  const o = { ...(old || (cust ? { id: S.uid(), name: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' } : { id: S.uid(), name: '', unit: 'kg', price: '', tax: S.FOOD_BASE })) }; if (!cust) o.auto = foodAuto(o); const start = JSON.stringify(o);
+  const o = { ...(old || (cust ? { id: S.uid(), name: '', kana: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' } : { id: S.uid(), name: '', unit: 'kg', price: '', tax: S.FOOD_BASE })) }; if (cust) o.kana ??= ''; else o.auto = foodAuto(o); const start = JSON.stringify(o);
   const ok = () => { if (!o.name.trim()) { toast('名前を入れてください'); return false; } if (!cust && Number.isNaN(S.num(o.price))) { toast('単価を数字で入れてください'); return false; } old ? Object.assign(old, o) : S.db[kind].push(o); save(); done(o); return false; };
-  const rm = () => { modal(`<h2>「${esc(old.name)}」を消しますか？</h2><p>作った書類の${cust ? '宛先' : '商品'}は変わりません。</p><button class="btn danger" data-x="y">消す</button>`, { y: () => { const i = S.db[kind].findIndex(x => x.id === o.id); S.db[kind].splice(i, 1); save(); done(null); removed?.(() => { S.db[kind].splice(i, 0, old); return S.save(); }); return false; } }, 'やめる'); dlg.leave = () => { open(); return false; }; return false; };
+  const rm = () => { askRemove(kind, old, back => { done(null); removed?.(back); }, open); return false; };
   // 入力の途中で閉じようとしたら、黙って捨てずに聞く
   const leave = () => { if (JSON.stringify(o) === start) { back(); return false; }
     modal(`<h2>入力の途中です</h2><button class="btn main" data-x="y">${old ? '保存する' : '登録する'}</button><button class="btn danger" data-x="n">${old ? '変更を破棄' : '破棄する'}</button>`, { y: () => { if (!o.name.trim() || (!cust && Number.isNaN(S.num(o.price)))) open(); return ok(); }, n: () => { back(); return false; } }, '入力に戻る'); dlg.leave = () => { open(); return false; }; return false; };
   const open = () => {
-    modal(`${units}<h2>${old ? word : `新しい${word}`}</h2>${form(field(cust ? '名前' : '品名', 'name', o.name, { one: 1, ph: '入力' }), ...(cust ? [field('敬称', 'honor', o.honor, { opts: HONOR })] : [field('単価（税抜）', 'price', o.price, { mode: 'decimal', ph: '0', calc: 1 }), field('単位', 'unit', o.unit, { list: 'units' }), taxField(o, '食品（自動）')]))}${cust ? contact(o) : ''}
+    modal(`${units}<h2>${old ? word : `新しい${word}`}</h2>${form(field(cust ? '名前' : '品名', 'name', o.name, { one: 1, ph: '入力' }), ...(cust ? [field('ふりがな', 'kana', o.kana, { one: 1, hint: '五十音順に並べるため' }), field('敬称', 'honor', o.honor, { opts: HONOR })] : [field('単価（税抜）', 'price', o.price, { mode: 'decimal', ph: '0', calc: 1 }), field('単位', 'unit', o.unit, { list: 'units' }), taxField(o, '食品（自動）')]))}${cust ? contact(o) : ''}
       ${CANCEL}<button class="btn main" data-x="ok">${old ? '保存する' : '登録する'}</button>${old ? `<button class="btn danger" data-x="rm">この${word}を消す</button>` : ''}`, { ok, rm, cancel: leave }, '');
     bind(dlg, () => o, () => { if (!cust && o.auto) o.tax = S.FOOD_BASE; }); dlg.leave = leave;
   };
@@ -362,7 +455,9 @@ function settings() {
   main.innerHTML = `<h2>自分の情報</h2>${form(field('屋号', 'name', me.name, { one: 1, hint: 'なければ氏名' }), field('氏名', 'person', me.person, { one: 1, hint: '屋号と並べて載せるとき' }))}${contact(me)}
     <h2>請求書に載せる内容</h2>${form(field('登録番号', 'regNo', me.regNo, { ph: 'T1234567890123' }), field('振込先', 'bank', me.bank, { area: 3, ph: '〇〇銀行 〇〇支店\n普通 1234567\nカブシキガイシャ〇〇' }), field('1円未満の端数', 'round', me.round, { opts: [['floor', '切り捨て'], ['round', '四捨五入'], ['ceil', '切り上げ']] }))}<p class="sub foot" id="reg"></p>
     <h2>食品の消費税</h2><div id="rule"></div>
-    <h2>バックアップ</h2><div class="card"><p>書類のデータは、この端末の中だけにあります。機種変更や故障に備えて、ときどき保存してください。</p><p class="sub">前回の保存：${S.db.lastBackup ? jpDate(S.db.lastBackup) : 'まだありません'}</p><button class="btn main" data-a="bk">バックアップを保存する</button><label class="btn">バックアップから戻す<input type="file" id="rs" accept=".json,application/json" hidden></label></div>`;
+    <h2>バックアップ</h2><div class="card"><p>書類のデータは、この端末の中だけにあります。機種変更や故障に備えて、ときどき保存してください。</p><p class="sub">前回の保存：${S.db.lastBackup ? jpDate(S.db.lastBackup) : 'まだありません'}</p><button class="btn main" data-a="bk">バックアップを保存する</button><label class="btn">バックアップから戻す<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
+    <h2>アプリの版</h2><div class="card"><p>いまの版：${VERSION}（${jpDate(RELEASED)}）</p><p class="sub" id="ver">${newer() ? '新しい版があります。' : ''}</p><button class="btn" id="chk">${newer() ? '更新する' : '更新を確認する'}</button></div>`;
+  $('#chk').onclick = checkUpdate;
   const rule = () => { const r = S.taxRule(), own = !!S.db.taxRule, n = S.db.docs.filter(d => S.isOpen(d) && S.taxIssues(d).length).length;
     $('#rule').innerHTML = `${form(field('期間中の税率', 'rate', r.rate, { opts: [...Array(9).keys()].map(x => [x, x + '%']) }), field('始まる日', 'from', r.from, { type: 'date' }), field('終わる日', 'to', r.to, { type: 'date' })).replaceAll('data-k=', 'data-r=')}<p class="sub foot" id="rulemsg">${jpSpan(r)}に納品する食品は${r.rate}%、その前後は${S.FOOD_BASE}%で計算します。${own ? '期間を手で変えています。' : '制度が変わったときは、アプリの更新でも直ります。'}作った書類の税率は変わりません。</p>${own ? `<button class="btn" id="rule0">元の期間に戻す</button>` : ''}${n ? `<div class="note warn"><b>送る前の書類${n}件で、税率がこの期間と合いません</b><a class="btn" href="#/">書類を確かめる</a></div>` : ''}`; };
   rule();
@@ -402,4 +497,22 @@ addEventListener('storage', () => { S.reload(); if (!location.hash.startsWith('#
 navigator.storage?.persist?.().catch(() => { });
 // 入力中にアプリが閉じていたら、続きから開く
 if (S.edited() && (location.hash || '#/') === '#/') { history.replaceState(null, '', '#/edit/' + S.db.editing.id); route(); toast('入力の続きから開きました'); } else route();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+// ---- アプリの更新 ---- 新しい版は裏で取り込んでおき、「更新する」を押したときだけ切り替える
+function newer() { return stale || !!(reg?.waiting && navigator.serviceWorker.controller); }
+function showUpdate() { const u = $('#upd'); if (newer() && !u.innerHTML) { u.innerHTML = '<b>新しい版があります</b><button class="btn main">更新する</button>'; u.firstElementChild.nextSibling.onclick = applyUpdate; }
+  if ($('#chk') && newer()) { $('#ver').textContent = '新しい版があります。'; $('#chk').textContent = '更新する'; } }
+// 入力した内容は打つたびに保存しているので、読み込み直しても残る
+function applyUpdate() { if (!S.save()) return toast('保存できませんでした。端末の空き容量を確認してください'); asked = true; if (reg?.waiting) reg.waiting.postMessage('update'); else location.reload(); }
+async function checkUpdate() { if (newer()) return applyUpdate(); const b = $('#chk'), say = t => { if ($('#ver')) $('#ver').textContent = t; };
+  if (!reg) return say('このブラウザでは確認できません。開き直すと新しい版になります。');
+  b.disabled = true; say('確認しています…'); try { await reg.update(); const w = reg.installing; if (w) { say('新しい版を準備しています…'); await new Promise(r => { const f = () => w.state !== 'installing' && r(); w.addEventListener('statechange', f); f(); }); if (w.state === 'redundant') throw 0; }
+    if (newer()) showUpdate(); else say('いまの版が最新です。'); } catch { say('確認できませんでした。電波のよい所で、少し待ってからもう一度押してください。'); } b.disabled = false; }
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker, had = !!sw.controller;
+  // 別の画面で更新されたときは、勝手に読み込み直さずに知らせる
+  sw.addEventListener('controllerchange', () => { if (asked) location.reload(); else if (had) { stale = true; showUpdate(); } });
+  sw.register('sw.js', { updateViaCache: 'none' }).then(r => { reg = r; showUpdate(); const watch = w => w?.addEventListener('statechange', showUpdate); watch(r.installing); r.addEventListener('updatefound', () => watch(r.installing)); }).catch(() => { });
+  // 開いたままでも、戻ってきたときに確かめる
+  const back = () => { if (document.visibilityState === 'visible' && reg && Date.now() - checked > 60000) { checked = Date.now(); reg.update().catch(() => { }); } };
+  document.addEventListener('visibilitychange', back); addEventListener('pageshow', back);
+}
