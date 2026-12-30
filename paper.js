@@ -1,5 +1,6 @@
 // A4の紙面を1か所で組み、画面の見本(SVG)とPDFの両方に同じ配置で描く
 import { db, totals, lineAmount, filled, jpDate, yen, docName, num, isReduced } from './store.js';
+import { artOf, COLORS } from './stamp.js';
 import { telHyphen, zipHyphen } from './tel.js';
 const W = 595.28, H = 841.89, L = 45, R = W - 45;
 let fonts, loading;
@@ -47,7 +48,10 @@ export function layout(doc) {
 
   // 発行者
   const rx = 345, rw = R - rx; let ry = 130;
-  for (const s of wrap(me.name, 12, rw, 'b')) { text(s, rx, ry, 12, { b: 1 }); ry += 16; }
+  // 印を載せるときは、印字の屋号の代わりにする
+  const st = artOf(doc);
+  if (st) { ops.push(st.src ? { t: 'img', src: st.src, x: rx, y: ry - 11, w: st.w * st.k, h: st.h * st.k } : { t: 'path', d: st.d, x: rx, y: ry - 11, k: st.k, c: COLORS[st.color] }); ry += st.h * st.k + 5; }
+  else for (const s of wrap(me.name, 12, rw, 'b')) { text(s, rx, ry, 12, { b: 1 }); ry += 16; }
   const mine = [me.person, me.zip && `〒${zipHyphen(me.zip).replace(/^〒/, '')}`, me.address, me.tel && `TEL ${telHyphen(me.tel)}`, me.fax && `FAX ${telHyphen(me.fax)}`, me.email, me.regNo && `登録番号 ${me.regNo}`].filter(Boolean);
   for (const m of mine) for (const s of wrap(m, 9.5, rw)) { text(s, rx, ry, 9.5); ry += 13; }
 
@@ -123,6 +127,8 @@ export function toSVG(pages) {
     for (const o of ops) {
       if (o.t === 'rect') s.append(mk('rect', { x: o.x, y: o.y, width: o.w, height: o.h, fill: o.c }));
       else if (o.t === 'line') s.append(mk('line', { x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2, stroke: o.c, 'stroke-width': o.w }));
+      else if (o.t === 'path') s.append(mk('path', { d: o.d, transform: `translate(${o.x} ${o.y}) scale(${o.k})`, fill: o.c }));
+      else if (o.t === 'img') s.append(mk('image', { href: o.src, x: o.x, y: o.y, width: o.w, height: o.h }));
       else { const e = mk('text', { x: o.x, y: o.y, 'font-size': o.size, 'font-weight': o.f === 'b' ? 700 : 400, fill: o.c }); e.textContent = o.s; s.append(e); }
     }
     return s;
@@ -153,6 +159,8 @@ export async function toPDF(doc, pages = layout(doc)) {
     for (const o of ops) {
       if (o.t === 'rect') p.drawRectangle({ x: o.x, y: H - o.y - o.h, width: o.w, height: o.h, color: col(o.c) });
       else if (o.t === 'line') p.drawLine({ start: { x: o.x1, y: H - o.y1 }, end: { x: o.x2, y: H - o.y2 }, thickness: o.w, color: col(o.c) });
+      else if (o.t === 'path') p.drawSvgPath(o.d, { x: o.x, y: H - o.y, scale: o.k, color: col(o.c), borderWidth: 0 });
+      else if (o.t === 'img') p.drawImage(await pdf.embedPng(o.src), { x: o.x, y: H - o.y - o.h, width: o.w, height: o.h });
       else p.drawText(o.s, { x: o.x, y: H - o.y, size: o.size, font: F[o.f], color: col(o.c) });
     }
   }
