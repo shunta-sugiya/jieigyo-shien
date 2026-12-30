@@ -5,6 +5,8 @@ const blank = () => ({
   me: { name: '', person: '', regNo: '', zip: '', address: '', tel: '', fax: '', email: '', bank: '',
         round: 'floor' },
   customers: [], products: [], docs: [], lastBackup: '',
+  editing: null, // 入力中の書類 { id, isNew, before }。before は直す前の内容。アプリが閉じても残し、続きや「破棄」に使う
+  gone: [], // 削除した書類の番号('invoice|2026-003')。同じ番号を次の書類に使わないために残す
   taxRule: null, // 食品の税率の期間を「設定」で変えたときだけ入る。null なら下の FOOD_TAX を使う
 });
 
@@ -36,7 +38,7 @@ export function replaceAll(x) { const next = normalize(x), old = db; db = next; 
 
 export function nextNo(kind, date) {
   const y = date.slice(0, 4);
-  const used = db.docs.filter(d => d.kind === kind).map(d => (d.no || '').match(new RegExp(`^${y}-(\\d+)$`))).filter(Boolean).map(m => +m[1]);
+  const used = [...db.docs.filter(d => d.kind === kind).map(d => d.no || ''), ...db.gone.filter(g => g.startsWith(kind + '|')).map(g => g.slice(kind.length + 1))].map(no => no.match(new RegExp(`^${y}-(\\d+)$`))).filter(Boolean).map(m => +m[1]);
   return `${y}-${String(Math.max(0, ...used) + 1).padStart(3, '0')}`;
 }
 export const newLine = (date = '') => ({ id: uid(), date, name: '', qty: '1', unit: 'kg', price: '', tax: FOOD_BASE, auto: true, discount: false });
@@ -47,6 +49,30 @@ export function newDoc(kind) {
     customer: { name: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' },
     lines: [], note: '', status: 'draft', updated: Date.now() };
 }
+
+// まだ送っていない書類
+export const isOpen = d => d.status === 'draft' || d.status === 'made';
+// 写して作った書類(copied)は、手を加えていなくても「変えた」とみなし、黙って消さない
+export function startEdit(doc, isNew = false, copied = false) { db.editing = { id: doc.id, isNew, before: copied ? null : JSON.parse(JSON.stringify(doc)) }; }
+export function endEdit() { db.editing = null; }
+export function edited() {
+  const e = db.editing, d = e && db.docs.find(x => x.id === e.id); if (!d) return false;
+  const c = x => JSON.stringify({ ...x, updated: 0, lines: x.lines.map(l => ({ ...l, id: 0 })) }); return !e.before || c(d) !== c(e.before);
+}
+// 書類を消す。戻り値を呼ぶと元に戻る。書き終えていた書類の番号は、送った可能性があるので次に使わない
+export function removeDoc(doc, keep = !problems(doc).length || doc.status !== 'draft') {
+  const i = db.docs.indexOf(doc), key = `${doc.kind}|${doc.no}`;
+  db.docs.splice(i, 1); if (keep) db.gone.push(key); save();
+  return () => { db.docs.splice(Math.min(i, db.docs.length), 0, doc); if (keep) { const g = db.gone.lastIndexOf(key); if (g >= 0) db.gone.splice(g, 1); } return save(); };
+}
+// 登録した宛先・商品を、最近使った順に並べる。使ったことのないものは後ろ
+export function byRecent(kind) {
+  const t = new Map(), seen = (n, u) => { n = n.trim(); if (!(t.get(n) >= u)) t.set(n, u); };
+  for (const d of db.docs) { if (kind === 'customers') seen(d.customer.name, d.updated); else for (const l of d.lines) seen(l.name, d.updated); }
+  return db[kind].map((o, i) => ({ o, i, u: t.get(o.name.trim()) || 0 })).sort((a, b) => b.u - a.u || b.i - a.i).map(x => x.o);
+}
+// 検索用。全角と半角、ひらがなとカタカナ、空白の違いを無視する
+export const plain = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s・,-]/g, '').replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));
 
 // 全角数字・カンマも受け付ける
 export const num = s => {
