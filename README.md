@@ -14,3 +14,7 @@ iPhoneのホーム画面に追加して使うWebアプリ（PCのブラウザで
 - 支払期日の決まりは得意先の `term`（`1-end` は翌月末、`1-20` は翌月20日）。期限が銀行の休み（`holiday.js`）なら、次に開く日を過ぎてから期限切れにする。祝日の決まりが変わったら `holiday.js` を直す。
 - 伝票が請求済みかどうかは、請求書の行の `slip`（伝票の id）から求める。別に印は持たない。
 - 同梱: pdf-lib 1.17.1 (MIT)、@pdf-lib/fontkit 1.1.1 (MIT)、BIZ UDPGothic (SIL OFL 1.1)。`tel.js` の番号表は libphonenumber (Apache-2.0) / libphonenumber-js (MIT) から。
+
+## 伝票の読み取りのお試し(`scan/`)
+
+紙の伝票の写真を、端末の中だけで読み取るお試しのページです。アプリ本体からはまだ呼びません。写真は外部に送りません。使っている部品とライセンスは `scan/vendor/README.md` にあります。

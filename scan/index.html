@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<!-- 写真を外へ送れないように、このページの通信先を自分のサイトからの取り込みだけに限る -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; form-action 'none'; object-src 'none'; base-uri 'none'">
+<title>伝票の読み取りを試す</title>
+<meta name="robots" content="noindex"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#f2f2f7">
+<link rel="icon" href="../icons/icon-192.png"><link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="scan.css">
+</head><body><header><h1>伝票を読む</h1></header><main id="main"></main><input type="file" id="pick" accept="image/*" hidden>
+<script type="module" src="scan.js"></script></body></html>
