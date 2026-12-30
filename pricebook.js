@@ -3,19 +3,54 @@ import * as S from './store.js';
 import * as P from './prices.js';
 const yenOf = v => '¥' + (S.num(v) || 0).toLocaleString('ja-JP');
 
-export function pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll }) {
+export function pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, swap, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll }) {
   // 1つの得意先、または1つの商品。kind は 'customers' か 'products'
-  function item(kind, id) {
+  function item(kind, id, sub) {
     const cust = kind === 'customers', word = cust ? '得意先' : '商品', me = S.db[kind].find(x => x.id === id); if (!me) return go('#/' + kind);
     const other = cust ? 'products' : 'customers', items = S.byRecent(other), pair = o => cust ? [me, o] : [o, me];
+    if (!cust && sub && items.length) return group(me, sub);
     head(word, '#/' + kind);
     main.innerHTML = `<h2>${esc(me.name)}</h2>${cust ? '' : `<p>いつもの単価 ${nb(`${yenOf(me.price)}／${me.unit}`)}</p>`}<button class="btn" data-fix>${word}を直す</button>${cust ? `<a class="btn" href="#/acct/${encodeURIComponent(me.id)}">お金と締め</a>` : ''}
-      <h2>${cust ? 'この店の単価' : '店ごとの単価'}</h2>${items.length ? `<p class="sub">変えたい${cust ? '商品' : '得意先'}を押してください。</p><div style="display:${items.length > 8 ? 'contents' : 'none'}">${indexBar('xq', other)}</div><ul class="list" id="xl"></ul>` : `<p class="sub">${cust ? '商品' : '得意先'}を登録すると、ここで単価を変えられます。</p>`}`;
-    if (items.length) wireIndex('xq', '#xl', other, items, o => { const [c, p] = pair(o), w = P.priceAt(c.id, p);
+      <h2>${cust ? 'この店の単価' : '店ごとの単価'}</h2>${!cust && items.length ? groupList(me, items) : items.length ? `<p class="sub">変えたい商品を押してください。</p><div style="display:${items.length > 8 ? 'contents' : 'none'}">${indexBar('xq', other)}</div><ul class="list" id="xl"></ul>` : `<p class="sub">${cust ? '商品' : '得意先'}を登録すると、ここで単価を変えられます。</p>`}`;
+    if (cust && items.length) wireIndex('xq', '#xl', other, items, o => { const [c, p] = pair(o), w = P.priceAt(c.id, p);
       return `<li><button class="row doc plain" data-id="${o.id}"><span class="g"><b>${esc(o.name)}</b></span><span class="e"><span class="amt">${yenOf(w.price)}<small>／${esc(p.unit)}</small></span><span class="tag${w.own ? ' own' : ''}">${w.own ? 'この店の単価' : 'いつもの単価'}</span></span></button></li>`; });
     const again = () => { const y = scrollY, q = $('#xq')?.value; item(kind, id); if (q) { $('#xq').value = q; $('#xq').dispatchEvent(new Event('input')); } scrollTo(0, y); };
     main.onclick = e => { if (e.target.closest('[data-fix]')) return bookForm(kind, me, o => { $('#dlg').close(); if (o) again(); }, () => $('#dlg').close(), back => leaveTo('#/' + kind, () => undoBar(`${word}を消しました`, back)));
       const b = e.target.closest('#xl [data-id]'); if (b) priceForm(...pair(items.find(o => o.id === b.dataset.id)), again); };
+  }
+
+  // 商品の画面。同じ単価の店をまとめて見せる
+  const price = (v, p) => `${yenOf(v)}<small>／${esc(p.unit)}</small>`, gUrl = (p, k) => `#/products/${encodeURIComponent(p.id)}/${k}`;
+  const groupList = (p, cs) => `<p class="sub">同じ単価の店をまとめています。押すと店の名前が出ます。</p><ul class="list">${P.groups(p, cs).map(g => `<li><a class="row go" href="${gUrl(p, S.num(g.price) || 0)}"><span class="g"><b class="amt gp">${price(g.price, p)}</b><span class="sub">${g.usual ? nb('いつもの単価') + ' ' : ''}${nb(g.cs.length + '店')}</span></span>${ic('next')}</a></li>`).join('')}</ul>${cs.length > 1 ? `<a class="btn" href="${gUrl(p, 'all')}">すべての店を見る</a>` : ''}`;
+  // 同じ単価の店の一覧。key は単価か、すべての店なら 'all'
+  function group(p, key) {
+    const all = key === 'all', gs = P.groups(p, S.byRecent('customers')), g = all ? null : gs.find(g => (S.num(g.price) || 0) === +key), up = '#/products/' + encodeURIComponent(p.id);
+    if (!all && !g) return swap(up);
+    const cs = all ? S.byRecent('customers') : g.cs; head('商品', up);
+    main.innerHTML = `<h2>${esc(p.name)}</h2>${all ? '<p>すべての店の単価</p>' : `<p><b class="amt gp">${price(g.price, p)}</b><br>${g.usual ? nb('いつもの単価') + ' ' : ''}${nb(cs.length + '店')}</p>${cs.length > 1 ? '<button class="btn main" data-many>まとめて変える</button>' : ''}`}
+      <p class="sub">1店だけ変えるときは、その店を押してください。</p><div style="display:${cs.length > 8 ? 'contents' : 'none'}">${indexBar('xq', 'customers')}</div><ul class="list" id="xl"></ul>`;
+    wireIndex('xq', '#xl', 'customers', cs, c => { const w = all && P.priceAt(c.id, p); return `<li><button class="row doc plain" data-id="${c.id}"><span class="g"><b>${esc(c.name)}</b></span>${all ? `<span class="e"><span class="amt">${price(w.price, p)}</span>${P.eq(w.price, p.price) ? '<span class="tag">いつもの単価</span>' : ''}</span>` : ''}</button></li>`; });
+    const again = () => { const y = scrollY, q = $('#xq').value; group(p, key); if (q && $('#xq')) { $('#xq').value = q; $('#xq').dispatchEvent(new Event('input')); } scrollTo(0, y); };
+    main.onclick = e => { if (e.target.closest('[data-many]')) return many(p, g, gs.filter(x => x !== g), up);
+      const b = e.target.closest('#xl [data-id]'); if (b) priceForm(cs.find(c => c.id === b.dataset.id), p, again); };
+  }
+  // まとめて変える。1. 新しい単価 2. 変わる店と前後の単価を確かめる
+  function many(p, g, others, up) {
+    const o = { price: '' }, off = new Set(), D = () => $('#dlg');
+    const one = () => {
+      modal(`<h2>いくらに変えますか？</h2><p>${esc(p.name)}　${nb('いま ' + yenOf(g.price))}</p>${form(field('新しい単価（税抜）', 'price', o.price, { mode: 'decimal', ph: '0', calc: 1 }))}${others.length ? `<p>ほかの店と同じ単価にする</p>${others.slice(0, 6).map(x => `<button class="btn" data-x="to" data-v="${esc(x.price)}">${yenOf(x.price)}${x.usual ? '（いつもの単価）' : ''}</button>`).join('')}` : ''}${CANCEL}<button class="btn main" data-x="ok">次へ</button>`, {
+        cancel: () => { }, to: b => { o.price = b.dataset.v; two(); return false; },
+        ok: () => { const n = S.num(o.price); if (!String(o.price).trim() || Number.isNaN(n) || n < 0) { toast('単価を数字で入れてください'); return false; } if (P.eq(o.price, g.price)) { toast('いまと同じ単価です'); return false; } two(); return false; } }, '');
+      bind(D(), () => o);
+    };
+    const two = () => {
+      const n = g.cs.length - off.size, y = D().scrollTop;
+      modal(`<h2>${n}店の単価を変えますか？</h2><p>${esc(p.name)}<br><b>${nb(yenOf(g.price))} → ${nb(yenOf(o.price))}</b></p><p class="sub">変えない店は、押して外してください。</p>${g.cs.length > 2 ? `<button class="btn" data-x="all">${off.size ? 'すべて選ぶ' : 'すべて外す'}</button>` : ''}<ul class="list">${g.cs.map(c => `<li><button class="row pickrow one" data-x="t" data-id="${c.id}" role="checkbox" aria-checked="${!off.has(c.id)}"><span class="chk">${off.has(c.id) ? '' : ic('ok')}</span><span class="g"><b>${esc(c.name)}</b></span></button></li>`).join('')}</ul><p class="sub">作った伝票と請求書の金額は変わりません。</p><button class="btn cancel" data-x="back">戻る</button><button class="btn main" data-x="y"${n ? '' : ' disabled'}>変える</button>`, {
+        t: b => { const i = b.dataset.id; off.has(i) ? off.delete(i) : off.add(i); two(); return false; }, all: () => { if (off.size) off.clear(); else g.cs.forEach(c => off.add(c.id)); two(); return false; }, back: () => { one(); return false; },
+        y: () => { const back = P.snapshot(); P.setPrices(g.cs.filter(c => !off.has(c.id)), p, o.price); save(); D().close(); leaveTo(up, () => undoBar(`${n}店の単価を変えました`, () => { back(); return S.save(); })); return false; } }, '');
+      D().scrollTop = y; D().leave = () => { one(); return false; };
+    };
+    one();
   }
 
   // 画面を移ってから知らせを出す(移るときに前の知らせは消える)

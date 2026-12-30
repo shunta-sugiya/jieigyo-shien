@@ -141,4 +141,6 @@ dialog:focus{outline:0}
 .tag.own{color:var(--bg);background:var(--ink)}
 .lg .form label:has(.cal)>span{padding-right:calc(min(var(--u)*1.7,64px) + 4px)}
 .foot.term{margin-bottom:20px}
+.gp{font-size:calc(var(--u)*1.18);font-weight:700}
+.lg .pickrow.one{flex-direction:row;align-items:center}.pickrow.one b{overflow-wrap:anywhere}
 .tw{flex-wrap:wrap}.tw>.pickrow:first-child{flex:1 1 0;min-width:0}.tw>.sepr{flex:1 0 100%;padding-top:0}

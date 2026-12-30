@@ -1,5 +1,5 @@
 // 電波がなくても使えるようにする。中身を変えたら、VERSION を app.js の VERSION と一緒に上げる
-const VERSION = 14, APP = 'app-' + VERSION, FONT = 'font-1';
+const VERSION = 15, APP = 'app-' + VERSION, FONT = 'font-1';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'paper.js', 'tel.js', 'vcf.js', 'slips.js', 'ledger.js', 'prices.js', 'pricebook.js', 'holiday.js', 'backup.js', 'stamp.js', 'stampset.js', 'vendor/pdf-lib.min.js', 'vendor/fontkit.umd.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-180.png'];
 const FONTS = ['fonts/BIZUDPGothic-Regular.ttf', 'fonts/BIZUDPGothic-Bold.ttf'];
 self.addEventListener('install', e => e.waitUntil((async () => {

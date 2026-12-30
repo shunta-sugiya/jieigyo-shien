@@ -17,7 +17,7 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 const { KIND, yen, jpDate } = S;
 const WORD = { ...KIND, slip: '伝票' }, listOf = d => d.kind === 'slip' ? '#/' : '#/docs';
 // アプリの版。公開のたびに、sw.js の VERSION と一緒に上げる(違うと新しい版が取り込まれない)
-const VERSION = 14, RELEASED = '2026-12-30';
+const VERSION = 15, RELEASED = '2026-12-30';
 let reg = null, stale = false, asked = false, checked = Date.now();
 const I = { doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', box: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   truck: '<path d="M3 6h11v11H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>', yen: '<path d="M6 4l6 8 6-8M12 12v8M7 13h10M7 16.500h10"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', ok: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
@@ -467,8 +467,8 @@ async function view(id) {
 
 // ---- 得意先・商品 ----
 const foodAuto = p => S.isReduced(p.tax) && p.auto !== false;
-function book(kind, id) {
-  if (id) return book2.item(kind, id);
+function book(kind, id, sub) {
+  if (id) return book2.item(kind, id, sub);
   const cust = kind === 'customers', list = S.byRecent(kind), word = cust ? '得意先' : '商品'; head(word);
   main.innerHTML = `<button class="btn main" data-e="">${word}を登録する</button>${cust ? '' : book2.dupNote()}${cust ? '<button class="btn" id="vcf">連絡先から取り込む</button>' : ''}${list.length ? `<p class="sub">押すと、${cust ? 'この店の単価' : '店ごとの単価'}を見られます。左にスワイプすると消せます。</p>` : ''}${selectBtn('一覧', list.length)}${list.length > RECENT ? indexBar('bq', kind) : ''}${list.length ? `<ul class="list" id="bl"></ul>` : `<p class="sub">書類を作ると、使った${word}が自動でここに入ります。</p>`}`;
   const row = o => `<li data-n="${o.id}"><button class="row go" data-e="${o.id}"><span class="g"><b>${esc(o.name)}</b><span class="sub">${cust ? esc([telHyphen(o.tel), o.address].filter(Boolean).join('　')) : `いつもの単価 ${nb(`${(S.num(o.price) || 0).toLocaleString('ja-JP')}円／${o.unit}`)}${foodAuto(o) ? '' : `　税${o.tax}%`}`}</span></span>${ic('next')}</button></li>`;
@@ -576,18 +576,18 @@ function settings() {
 // ---- 画面の切り替え ----
 const TABS = [['#/', '伝票', 'truck'], ['#/docs', '請求書<br>見積書', 'doc'], ['#/money', 'お金', 'yen'], ['#/more', 'その他', 'more']];
 const led = ledger({ $, main, esc, nb, ic, field, form, fold, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge });
-const book2 = pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll });
+const book2 = pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, swap, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll });
 // 書類の入力中に、戻るボタンや画面の端からのスワイプで離れようとしたら、いったん元の画面に戻して確かめる
 let guard = null;
 function route() {
   if (guard && location.hash !== guard.hash) { const to = location.hash || '#/'; history.pushState(null, '', guard.hash);
     if (calc.open) return calc.close(); if (dlg.open) return void dismiss(); return guard.leave(to); }
   guard = null;
-  const h = location.hash || '#/', [, p, id] = h.split('/'); rowPrice = null; dlg.onclose = null; if (calc.open) calc.close(); if (dlg.open) dlg.close(); picked = null; document.body.classList.remove('selecting'); if (performance.now() - shownAt > 400) hideNotes(); main.className = ''; document.body.classList.remove('editing'); main.oninput = main.onclick = main.onchange = null; $('#print').replaceChildren();
+  const h = location.hash || '#/', [, p, id, id2] = h.split('/'); rowPrice = null; dlg.onclose = null; if (calc.open) calc.close(); if (dlg.open) dlg.close(); picked = null; document.body.classList.remove('selecting'); if (performance.now() - shownAt > 400) hideNotes(); main.className = ''; document.body.classList.remove('editing'); main.oninput = main.onclick = main.onchange = null; $('#print').replaceChildren();
   const sub = ['customers', 'products', 'settings'].includes(p), of = p === 'edit' || p === 'view' ? S.db.docs.find(d => d.id === id) : null; parent = sub ? '#/more' : '';
   const cur = sub || p === 'more' ? '#/more' : p === 'money' || p === 'acct' ? '#/money' : p === 'docs' || p === 'bill' || (of && of.kind !== 'slip') ? '#/docs' : '#/';
   $('#tabs').innerHTML = TABS.map(([u, t, i]) => `<a href="${u}"${u === cur ? ' aria-current="page"' : ''}>${ic(i)}<span>${t}</span></a>`).join('');
-  p === 'edit' ? edit(id) : p === 'view' ? view(id) : p === 'customers' || p === 'products' ? book(p, decodeURIComponent(id || '')) : p === 'settings' ? settings() : p === 'bill' ? led.bill(decodeURIComponent(id || '')) : p === 'acct' ? led.account(decodeURIComponent(id || '')) : p === 'money' ? led.money() : p === 'more' ? led.more() : home(p !== 'docs');
+  p === 'edit' ? edit(id) : p === 'view' ? view(id) : p === 'customers' || p === 'products' ? book(p, decodeURIComponent(id || ''), id2) : p === 'settings' ? settings() : p === 'bill' ? led.bill(decodeURIComponent(id || '')) : p === 'acct' ? led.account(decodeURIComponent(id || '')) : p === 'money' ? led.money() : p === 'more' ? led.more() : home(p !== 'docs');
   scrollTo(0, 0); requestAnimationFrame(liftNotes);
 }
 $('#top').onclick = e => { const b = e.target.closest('[data-back]'); if (b) guard ? guard.leave(b.dataset.back) : go(b.dataset.back); };

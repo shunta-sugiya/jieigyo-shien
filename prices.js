@@ -28,6 +28,14 @@ export const eq = (a, b) => num(a) === num(b);
 export function priceAt(cid, prod) { const r = cid && own(cid, prod.id); return r ? { price: r.price, own: true } : { price: prod.price, own: false }; }
 export function setPrice(c, p, price) { const old = own(c, p); if (old) old.price = String(price); else db.prices.push({ id: uid(), c, p, price: String(price) }); }
 export const clearPrice = (c, p) => { db.prices = db.prices.filter(x => !(x.c === c && x.p === p)); };
+// 1つの商品を、同じ単価の得意先ごとにまとめる。単価から毎回求めるので、グループの登録はいらない。[{ price, usual: いつもの単価か, cs: [得意先...] }]。店の多い順
+export function groups(prod, customers) {
+  const mine = new Map(db.prices.filter(x => x.p === prod.id).map(x => [x.c, x.price])), m = new Map();
+  for (const c of customers) { const price = mine.get(c.id) ?? prod.price, k = num(price); if (!m.has(k)) m.set(k, { price, usual: eq(price, prod.price), cs: [] }); m.get(k).cs.push(c); }
+  return [...m.values()].sort((a, b) => b.cs.length - a.cs.length || num(a.price) - num(b.price));
+}
+// まとめて変える。いつもの単価と同じにするときは、店ごとの登録を消す
+export const setPrices = (cs, prod, price) => cs.forEach(c => eq(price, prod.price) ? clearPrice(c.id, prod.id) : setPrice(c.id, prod.id, price));
 // 元へ戻すための控え
 export const snapshot = () => { const s = JSON.stringify(db.prices); return () => { db.prices = JSON.parse(s); }; };
 
