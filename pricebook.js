@@ -9,7 +9,7 @@ export function pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask,
     const cust = kind === 'customers', word = cust ? '得意先' : '商品', me = S.db[kind].find(x => x.id === id); if (!me) return go('#/' + kind);
     const other = cust ? 'products' : 'customers', items = S.byRecent(other), pair = o => cust ? [me, o] : [o, me];
     head(word, '#/' + kind);
-    main.innerHTML = `<h2>${esc(me.name)}</h2>${cust ? '' : `<p>いつもの単価 ${nb(`${yenOf(me.price)}／${me.unit}`)}</p>`}<button class="btn" data-fix>${word}を直す</button>
+    main.innerHTML = `<h2>${esc(me.name)}</h2>${cust ? '' : `<p>いつもの単価 ${nb(`${yenOf(me.price)}／${me.unit}`)}</p>`}<button class="btn" data-fix>${word}を直す</button>${cust ? `<a class="btn" href="#/acct/${encodeURIComponent(me.id)}">お金と締め</a>` : ''}
       <h2>${cust ? 'この店の単価' : '店ごとの単価'}</h2>${items.length ? `<p class="sub">変えたい${cust ? '商品' : '得意先'}を押してください。</p><div style="display:${items.length > 8 ? 'contents' : 'none'}">${indexBar('xq', other)}</div><ul class="list" id="xl"></ul>` : `<p class="sub">${cust ? '商品' : '得意先'}を登録すると、ここで単価を変えられます。</p>`}`;
     if (items.length) wireIndex('xq', '#xl', other, items, o => { const [c, p] = pair(o), w = P.priceAt(c.id, p);
       return `<li><button class="row doc plain" data-id="${o.id}"><span class="g"><b>${esc(o.name)}</b></span><span class="e"><span class="amt">${yenOf(w.price)}<small>／${esc(p.unit)}</small></span><span class="tag${w.own ? ' own' : ''}">${w.own ? 'この店の単価' : 'いつもの単価'}</span></span></button></li>`; });

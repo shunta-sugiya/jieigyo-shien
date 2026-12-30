@@ -1,5 +1,7 @@
 // A4の紙面を1か所で組み、画面の見本(SVG)とPDFの両方に同じ配置で描く
 import { db, totals, lineAmount, filled, jpDate, yen, docName, num, isReduced } from './store.js';
+import { spanOf } from './slips.js';
+import { week } from './holiday.js';
 import { artOf, COLORS } from './stamp.js';
 import { telHyphen, zipHyphen } from './tel.js';
 const W = 595.28, H = 841.89, L = 45, R = W - 45;
@@ -57,13 +59,14 @@ export function layout(doc) {
 
   // 合計
   y = Math.max(ly, ry) + 14;
-  text(cash ? '下記のとおり納品し、代金を領収いたしました。' : slip ? '下記のとおり納品いたしました。' : inv ? '下記のとおりご請求申し上げます。' : '下記のとおりお見積り申し上げます。', L, y, 10); y += 12;
+  text(cash ? '下記のとおり納品し、代金を領収いたしました。' : slip ? '下記のとおり納品いたしました。' : inv ? '下記のとおりご請求申し上げます。' : '下記のとおりお見積り申し上げます。', L, y, 10);
+  const span = doc.span && spanOf(doc); if (span) text(`ご請求期間  ${jpDate(span.from)}〜${jpDate(span.to)}`, R - 4, y, 9.5, { a: 'r' }); y += 12;
   line(L, y, R, y, 1.4, '#111'); line(L, y + 36, R, y + 36, 1.4, '#111');
   text(cash ? '領収金額（税込）' : slip ? '合計金額（税抜）' : inv ? 'ご請求金額（税込）' : 'お見積金額（税込）', L + 4, y + 23, 11, { b: 1 });
   text(`${yen(plain ? T.sub : T.total)} -`, L + 285, y + 25, 19, { b: 1, a: 'r' });
   if (slip) text(cash ? '代金領収済み' : 'お支払い  掛売り（後日ご請求）', R - 4, y + 23, 10.5, { a: 'r', b: 1 });
   else if (inv && doc.pay === 'cash') text('代金領収済み', R - 4, y + 23, 10.5, { a: 'r', b: 1 });
-  else if (doc.due) text(`${inv ? 'お支払期限' : '有効期限'}  ${jpDate(doc.due)}`, R - 4, y + 23, 10.5, { a: 'r', b: 1 });
+  else if (doc.due) text(`${inv ? 'お支払期限' : '有効期限'}  ${jpDate(doc.due)}${inv ? week(doc.due) : ''}`, R - 4, y + 23, 10.5, { a: 'r', b: 1 });
   y += 54;
 
   // 明細

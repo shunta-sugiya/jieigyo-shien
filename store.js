@@ -18,7 +18,9 @@ export const pad = n => String(n).padStart(2, '0');
 export const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const jpDate = s => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); return `${y}年${m}月${d}日`; };
 export const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return ymd(new Date(y, m - 1, d + n)); };
-export const endOfNextMonth = s => { const [y, m] = s.split('-').map(Number); return ymd(new Date(y, m + 1, 0)); };
+// 支払期日の決まり '月-日'。月は 0 当月、1 翌月、2 翌々月。日は 'end' か 5〜30。その日がない月は末日
+export const TERM = '1-end', TERMS = [[TERM, '翌月末'], ...[5, 10, 15, 20, 25, 30].map(n => [`1-${n}`, `翌月${n}日`]), ['0-end', '当月末'], ['2-end', '翌々月末'], ...[5, 10, 15, 20, 25, 30].map(n => [`2-${n}`, `翌々月${n}日`])];
+export const termDate = (s, term) => { const [y, m] = s.split('-').map(Number), [a, d] = (term || TERM).split('-'), end = new Date(y, m + +a, 0).getDate(); return ymd(new Date(y, m - 1 + +a, d === 'end' ? end : Math.min(end, +d))); };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const yen = n => (n < 0 ? '-' : '') + '¥' + Math.abs(n).toLocaleString('ja-JP');
 export const KIND = { quote: '見積書', invoice: '請求書', slip: '納品書' };
@@ -51,7 +53,7 @@ export function nextNo(kind, date) {
   return `${y}-${String(Math.max(0, ...used) + 1).padStart(3, '0')}`;
 }
 export const newLine = (date = '') => ({ id: uid(), date, name: '', qty: '1', unit: 'kg', price: '', tax: FOOD_BASE, auto: true, discount: false });
-export const dueOf = (kind, date) => kind === 'quote' ? addDays(date, 30) : endOfNextMonth(date);
+export const dueOf = (kind, date, term) => kind === 'quote' ? addDays(date, 30) : termDate(date, term);
 export function newDoc(kind) {
   const t = ymd();
   return { id: uid(), kind, no: nextNo(kind, t), date: t, due: kind === 'slip' ? '' : dueOf(kind, t), ...(kind !== 'quote' && { pay: 'credit' }),
