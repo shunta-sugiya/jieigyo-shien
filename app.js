@@ -1,5 +1,6 @@
 import * as S from './store.js';
 import * as L from './slips.js';
+import { week } from './holiday.js';
 import * as P from './prices.js';
 import { ledger } from './ledger.js';
 import { pricebook } from './pricebook.js';
@@ -16,7 +17,7 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 const { KIND, yen, jpDate } = S;
 const WORD = { ...KIND, slip: '伝票' }, listOf = d => d.kind === 'slip' ? '#/' : '#/docs';
 // アプリの版。公開のたびに、sw.js の VERSION と一緒に上げる(違うと新しい版が取り込まれない)
-const VERSION = 11, RELEASED = '2026-12-30';
+const VERSION = 13, RELEASED = '2026-12-30';
 let reg = null, stale = false, asked = false, checked = Date.now();
 const I = { doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', box: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   truck: '<path d="M3 6h11v11H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>', yen: '<path d="M6 4l6 8 6-8M12 12v8M7 13h10M7 16.500h10"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', ok: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
@@ -318,6 +319,9 @@ function edit(id) {
   guard = { hash: '#/edit/' + id, leave };
   const touch = () => { d.updated = Date.now(); save(); };
   const dueMsg = () => !slip && !L.cashInv(d) && d.due && d.date && d.due < d.date ? `${inv ? 'お支払期限' : '有効期限'}が発行日より前になっています。` : '';
+  const dueDay = () => inv && !L.cashInv(d) && d.due ? `お支払期限は${jpDate(d.due).replace(/^\d+年/, '')}${week(d.due)}です。` : '';
+  // 期限を手で直していなければ、得意先の決まりに合わせ直す
+  const followDue = was => { if (slip || d.due !== was || !d.date) return; d.due = L.dueBy(d); const el = $('[data-k=due]'); if (el) el.value = d.due; };
   const draw = () => {
     const t = S.totals(d, r), c = d.customer, info = [c.address, c.tel && 'TEL ' + telHyphen(c.tel), c.fax && 'FAX ' + telHyphen(c.fax), c.email].filter(Boolean).map(x => `<span class="${/^(TEL|FAX)/.test(x) ? 'nb' : 'it'}">${esc(x)}</span>`).join(' ');
     main.innerHTML = `<div id="errs"></div><h2>得意先</h2><ul class="list"><li><button class="row go" data-a="cust"><span class="g"><b${c.name ? '' : ' class="ph"'}>${esc(c.name ? c.name + ' ' + c.honor : '得意先を入れる')}</b>${info ? `<span class="sub">${info}</span>` : ''}</span>${ic('next')}</button></li></ul>${inv ? led.slipNote(d) : slip && !d.lines.length ? led.lastNote(d) : ''}
@@ -326,17 +330,17 @@ function edit(id) {
       <li><button class="row add" data-a="add">${ic('plus')}商品を足す</button></li>${d.lines.length ? `<li><button class="row add" data-a="disc">${ic('plus')}値引きを足す</button></li>` : ''}</ul>
       ${d.lines.length ? `<div class="card">${t.rates.map(x => `<p class="sum"><span>${x.rate}%対象</span><span>${yen(x.base)}</span></p><p class="sum"><span>消費税（${x.rate}%）</span><span>${yen(x.tax)}</span></p>`).join('')}</div>` : ''}
       ${taxNote(d)}
-      <h2>日付と番号</h2>${form(field(slip ? '納品日' : '発行日', 'date', d.date, { type: 'date' }), slip || L.cashInv(d) ? '' : field(inv ? 'お支払期限' : '有効期限', 'due', d.due, { type: 'date' }), !quote ? '' : field('納品予定日', 'deliver', d.deliver || '', { type: 'date' }), field(slip ? '伝票番号' : inv ? '請求番号' : '見積番号', 'no', d.no))}<p class="foot red" id="duemsg" role="status">${dueMsg()}</p>${!quote ? '' : '<p class="sub foot">納品予定日は、食品の税率を決めるために使います。書類には載りません。</p>'}
+      <h2>日付と番号</h2>${form(field(slip ? '納品日' : '発行日', 'date', d.date, { type: 'date' }), slip || L.cashInv(d) ? '' : field(inv ? 'お支払期限' : '有効期限', 'due', d.due, { type: 'date' }), !quote ? '' : field('納品予定日', 'deliver', d.deliver || '', { type: 'date' }), field(slip ? '伝票番号' : inv ? '請求番号' : '見積番号', 'no', d.no))}<p class="sub foot" id="dueday" role="status">${dueDay()}</p><p class="foot red" id="duemsg" role="status">${dueMsg()}</p>${!quote ? '' : '<p class="sub foot">納品予定日は、食品の税率を決めるために使います。書類には載りません。</p>'}
       ${T.config().use || d.stamp ? form(field('屋号の印', 'stamp', d.stamp?.id ? 'keep' : d.stamp ? 'new' : '', { opts: [...(frozen ? [['keep', '載せる（作ったときの印）'], ['new', 'いまの印に替えて載せる']] : [['new', '載せる']]), ['', '載せない']] })) : ''}
       <h2>備考</h2>${form(field('書類に載せる備考', 'note', d.note, { area: 3, hint: 'なくても大丈夫です' }))}
       <button class="btn danger" data-a="del">${isNew ? '入力を破棄する' : `この${WORD[d.kind]}を削除する`}</button>
       <div id="bar" class="glass"><div class="tot"><span class="sub">合計（税込${slip && d.pay !== 'cash' ? 'の目安' : ''}）</span><strong>${yen(t.total)}</strong></div><button class="btn main" data-a="done">${draft ? '作成する' : '変更を保存'}</button></div>`;
   };
   // 見積書の日付を変えたら、「自動」の行の税率を決め直す。入力欄を作り直さないよう、離れてから描く
-  let base = d.date;
-  draw(); bind(main, () => d, k => { if (k === 'stamp') d.stamp = { keep: frozen, new: true }[d.stamp] || false; if (k === 'date' && d.date && !slip) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); const el = $('[data-k=due]'); if (el) el.value = d.due; } base = d.date; } if (!slip && (k === 'date' || k === 'due')) $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
+  let base = L.dueBy(d);
+  draw(); bind(main, () => d, k => { if (k === 'stamp') d.stamp = { keep: frozen, new: true }[d.stamp] || false; if (k === 'date' && d.date && !slip) { followDue(base); base = L.dueBy(d); } if (!slip && (k === 'date' || k === 'due')) { $('#duemsg').textContent = dueMsg(); $('#dueday').textContent = dueDay(); } if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
   main.onchange = e => { if (e.target.matches('[data-deliver]')) { setDeliver(d, e.target.value); draw(); } else if (['date', 'deliver'].includes(e.target.dataset.k)) e.target.onblur = () => setTimeout(() => { if (location.hash === '#/edit/' + id && !dlg.open && !document.activeElement?.dataset?.k) draw(); }); };
-  const custUse = ({ id, ...c }) => { const was = d.customer.name.trim(); d.customer = { ...c, cid: id }; if (!d.payPicked) { if (slip) d.pay = L.payOf(d.customer); else if (inv && draft && !d.lines.some(l => l.slip)) d.pay = L.custOf(d.customer)?.pay === 'cash' ? 'cash' : 'credit'; } touch(); draw(); dlg.close(); if (d.lines.length && was !== c.name.trim()) book2.askCustomer(d, () => { touch(); draw(); }); return false; };
+  const custUse = ({ id, ...c }) => { const was = d.customer.name.trim(); base = L.dueBy(d); d.customer = { ...c, cid: id }; if (draft) followDue(base); base = L.dueBy(d); if (!d.payPicked) { if (slip) d.pay = L.payOf(d.customer); else if (inv && draft && !d.lines.some(l => l.slip)) d.pay = L.custOf(d.customer)?.pay === 'cash' ? 'cash' : 'credit'; } touch(); draw(); dlg.close(); if (d.lines.length && was !== c.name.trim()) book2.askCustomer(d, () => { touch(); draw(); }); return false; };
   const pen = c => `<button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す・消す">${ic('edit')}</button>`;
   const fixCust = (id, back) => { bookForm('customers', S.db.customers.find(c => c.id === id), back, back); return false; };
   const custPick = () => S.db.customers.length ? modal(`<h2>得意先を選ぶ</h2>${S.db.customers.length > RECENT ? '<p class="sub">最近使った得意先</p>' : ''}<ul class="list">${S.byRecent('customers').slice(0, RECENT).map(c => `<li><button class="row" data-x="c" data-id="${c.id}"><b>${esc(c.name)}</b><span class="sub">${esc(c.address)}</span></button>${pen(c)}</li>`).join('')}</ul>${allBtn('customers')}<button class="btn" data-x="new">新しい得意先を登録する</button>`, {
@@ -408,7 +412,7 @@ async function view(id) {
   const setStatus = s => { if (slip) return; if (s !== 'done') d.closed = false; d.status = s; save(); $('#state').innerHTML = stateBox(d); };
   const copyDoc = kind => { const n = S.newDoc(kind); const lines = S.filled(d).map(({ taxOk, slip, ref, src, ...l }) => ({ ...l, id: S.uid(), date: kind === 'invoice' ? n.date : '', auto: S.isReduced(l.tax) && l.auto !== false })); lines.forEach(l => S.autoTax(n, l));
     if (kind === 'slip') lines.forEach(l => P.putPrice({ ...n, customer: d.customer }, l));
-    S.db.docs.push({ ...n, customer: { ...d.customer }, lines, note: d.kind === kind ? d.note : '', ...(kind === 'slip' && { pay: d.pay || L.payOf(d.customer) }), ...(kind === d.kind && d.pay && { pay: d.pay }) }); S.startEdit(S.db.docs.at(-1), true, true); save(); go('#/edit/' + n.id); };
+    S.db.docs.push({ ...n, customer: { ...d.customer }, ...(kind === 'invoice' && { due: L.dueBy({ ...n, customer: d.customer }) }), lines, note: d.kind === kind ? d.note : '', ...(kind === 'slip' && { pay: d.pay || L.payOf(d.customer) }), ...(kind === d.kind && d.pay && { pay: d.pay }) }); S.startEdit(S.db.docs.at(-1), true, true); save(); go('#/edit/' + n.id); };
   const canShare = () => { try { return !!file && !!navigator.canShare?.({ files: [file] }); } catch { return false; } };
   const share = async extra => { try { await navigator.share({ files: [file], ...extra }); return true; } catch (e) { if (e.name !== 'AbortError') toast('送る画面を開けませんでした。もう一度押してください'); return false; } };
   const download = () => { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('PDFを保存しました'); };
@@ -507,7 +511,7 @@ function importEdit(c, back) {
 // 登録と修正。書類の宛先を選ぶ画面からも使う。done は保存か削除のあと、back は変えずに閉じるとき
 function bookForm(kind, old, done, back, removed) {
   const cust = kind === 'customers', word = cust ? '得意先' : '商品';
-  const o = { ...(old || (cust ? { id: S.uid(), name: '', kana: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' } : { id: S.uid(), name: '', unit: 'kg', price: '', tax: S.FOOD_BASE })) }; if (cust) o.kana ??= ''; else o.auto = foodAuto(o); const start = JSON.stringify(o);
+  const o = { ...(old || (cust ? { id: S.uid(), name: '', kana: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' } : { id: S.uid(), name: '', unit: 'kg', price: '', tax: S.FOOD_BASE })) }; if (cust) { o.kana ??= ''; o.term ??= S.TERM; } else o.auto = foodAuto(o); const start = JSON.stringify(o);
   const ok = () => { if (!o.name.trim()) { toast('名前を入れてください'); return false; } if (!cust && Number.isNaN(S.num(o.price))) { toast('単価を数字で入れてください'); return false; } if (!cust && S.db.products.some(p => p.id !== o.id && P.nameKey(p.name) === P.nameKey(o.name)) && P.nameKey(old?.name) !== P.nameKey(o.name)) { toast('同じ名前の商品がもうあります。店によって単価が違うときは、その商品を開いて直せます'); return false; } if (cust && !old && S.db.customers.some(c => P.nameKey(c.name) === P.nameKey(o.name))) { toast('同じ名前の得意先がもうあります'); return false; } old ? Object.assign(old, o) : S.db[kind].push(o); save(); done(o); return false; };
   const rm = () => { askRemove(kind, old, back => { done(null); removed?.(back); }, open); return false; };
   // 入力の途中で閉じようとしたら、黙って捨てずに聞く
@@ -515,7 +519,7 @@ function bookForm(kind, old, done, back, removed) {
     modal(`<h2>入力の途中です</h2><button class="btn main" data-x="y">${old ? '保存する' : '登録する'}</button><button class="btn danger" data-x="n">${old ? '変更を破棄' : '破棄する'}</button>`, { y: () => { if (!o.name.trim() || (!cust && Number.isNaN(S.num(o.price)))) open(); return ok(); }, n: () => { back(); return false; } }, '入力に戻る'); dlg.leave = () => { open(); return false; }; return false; };
   const open = () => {
     modal(`<h2>${old ? word : `新しい${word}`}</h2>${form(field(cust ? '名前' : '商品名', 'name', o.name, { one: 1, ph: '入力' }), cust ? '' : field('いつもの単価（税抜）', 'price', o.price, { mode: 'decimal', ph: '0', calc: 1 }))}
-      ${fold(cust ? '住所・電話など' : `単位（${o.unit}）・消費税`, cust ? form(field('敬称', 'honor', o.honor, { opts: HONOR }), field('ふりがな', 'kana', o.kana, { one: 1, hint: '五十音順に並べるため' })) + contact(o) : form(unitField(o.unit), taxField(o, '食品（自動）')) + (old && !guard && S.db.products.length > 1 ? '<button class="btn" data-x="merge">ほかの商品と1件にまとめる</button>' : ''))}
+      ${fold(cust ? '支払期日・住所・電話など' : `単位（${o.unit}）・消費税`, cust ? form(field('支払期日', 'term', o.term, { opts: S.TERMS }), field('敬称', 'honor', o.honor, { opts: HONOR }), field('ふりがな', 'kana', o.kana, { one: 1, hint: '五十音順に並べるため' })) + contact(o) : form(unitField(o.unit), taxField(o, '食品（自動）')) + (old && !guard && S.db.products.length > 1 ? '<button class="btn" data-x="merge">ほかの商品と1件にまとめる</button>' : ''))}
       ${CANCEL}<button class="btn main" data-x="ok">${old ? '保存する' : '登録する'}</button>${old ? `<button class="btn danger" data-x="rm">この${word}を消す</button>` : ''}`, { ok, rm, merge: () => { if (JSON.stringify(o) !== start) { toast('先に変更を保存してください'); return false; } book2.mergeWith(old, () => { }, open); return false; }, cancel: leave }, '');
     bind(dlg, () => o, () => { if (!cust && o.auto) o.tax = S.FOOD_BASE; }); dlg.onchange = e => otherInput(e, o); dlg.leave = leave;
   };
@@ -552,7 +556,7 @@ function settings() {
 
 // ---- 画面の切り替え ----
 const TABS = [['#/', '伝票', 'truck'], ['#/docs', '請求書', 'doc'], ['#/money', 'お金', 'yen'], ['#/more', 'その他', 'more']];
-const led = ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge });
+const led = ledger({ $, main, esc, nb, ic, field, form, fold, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge });
 const book2 = pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll });
 // 書類の入力中に、戻るボタンや画面の端からのスワイプで離れようとしたら、いったん元の画面に戻して確かめる
 let guard = null;

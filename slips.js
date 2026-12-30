@@ -1,5 +1,6 @@
 // 伝票・入金・売上の計算。画面は ledger.js、保存は store.js
-import { db, uid, ymd, num, totals, filled, newDoc, nextNo, dueOf, problems, billedBy } from './store.js';
+import { db, uid, ymd, addDays, num, totals, filled, newDoc, nextNo, dueOf, problems, billedBy } from './store.js';
+import { bankDay } from './holiday.js';
 
 export const CLOSE = [['end', '月末'], ...[5, 10, 15, 20, 25].map(n => [String(n), `毎月${n}日`])];
 export const isSlip = d => d.kind === 'slip', isCash = d => isSlip(d) && d.pay === 'cash';
@@ -36,13 +37,17 @@ export function addSlips(inv, slips) {
   const all = [...inv.lines, ...slips.flatMap(asLines)], from = all.filter(l => l.slip).sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref));
   inv.lines = [...from, ...all.filter(l => !l.slip)];
 }
-export function invoiceFrom(slips, date) {
+export function invoiceFrom(slips, date, span) {
   const last = slips.at(-1).customer, known = custOf(last), n = newDoc('invoice');
   let c = { ...last }; if (known) { const { id, ...k } = known; c = { ...k, cid: id }; }
-  Object.assign(n, { date, due: dueOf('invoice', date), no: nextNo('invoice', date), customer: c }); addSlips(n, slips);
+  Object.assign(n, { date, no: nextNo('invoice', date), customer: c, span }); addSlips(n, slips); n.due = dueBy(n);
   db.docs.push(n); if (!problems(n).length) n.status = 'made';
   return n;
 }
+// 得意先の決まりで決まる支払期限。伝票から作った請求書は締めの日、ほかは発行日から数える
+export const dueBy = d => dueOf(d.kind, (d.kind === 'invoice' && d.span && spanOf(d)?.to) || d.date, custOf(d.customer)?.term);
+// 期限切れ。期限が銀行の休みなら、次に開く日までは待つ
+export const overdue = (d, today = ymd()) => !!d.due && d.kind === 'invoice' && d.status === 'sent' && bankDay(d.due) < today && restOf(d) > 0;
 // 手で入力した行と同じ内容の伝票。両方あると売上を二重に数えるので、伝票から入れた形に置き換えられるようにする
 const same = (l, x) => !l.discount && l.name.trim() === x.name.trim() && num(l.qty) === num(x.qty) && num(l.price) === num(x.price);
 export function twins(inv) {
@@ -65,10 +70,33 @@ export function closeEnd(date, close = 'end') {
   let [y, m, d] = date.split('-').map(Number); if (close === 'end') return ymd(new Date(y, m, 0));
   if (d > +close) m++; return ymd(new Date(y, m - 1, +close));
 }
+// 締めの前の締めの日
+const before = (end, close) => { const [y, m] = end.split('-').map(Number); return close === 'end' ? ymd(new Date(y, m - 1, 0)) : ymd(new Date(y, m - 2, +close)); };
+// 伝票から作った請求書の、対象の期間。あとから足した伝票の日付も含める。伝票が入っていなければ null
+export function spanOf(d) {
+  const ds = d.kind === 'invoice' && !cashInv(d) ? d.lines.filter(l => l.slip && l.date).map(l => l.date) : []; if (!ds.length) return null;
+  const xs = [...ds, d.span?.from, d.span?.to].filter(Boolean).sort(); return { from: xs[0], to: xs.at(-1) };
+}
+// これまでの締め。新しい順。請求書から毎回求めるので、請求書を消すか下書きに戻せば、前回の締めも戻る
+export const closings = key => db.docs.filter(d => live(d) && keyOf(d) === key).map(d => ({ d, span: spanOf(d) })).filter(x => x.span).sort((a, b) => b.span.to.localeCompare(a.span.to) || b.d.date.localeCompare(a.d.date));
+export const lastClose = key => closings(key)[0]?.span.to || '';
+// 締めの日 end で請求するときの始まりの日。前回の締めの翌日。初めてなら、いちばん古い伝票の期間の始まり
+export function startOf(end, slips, close, last) {
+  if (last && last < end) return addDays(last, 1);
+  const a = addDays(before(end, close), 1); if (last || !slips.length) return a;
+  const b = addDays(before(closeEnd(slips[0].date, close), close), 1); return b < a ? b : a;
+}
 // 選べる締めの日。未請求の伝票がある期間と、今の期間。新しい順
 export const closeEnds = (slips, close, today = ymd()) => [...new Set([today, ...slips.map(s => s.date)].map(d => closeEnd(d, close)))].sort().reverse();
-// はじめに選ぶ締め: もう締まった期間に請求漏れがあればその中の新しいもの、なければ最初に伝票がある期間
-export const firstEnd = (slips, close, today = ymd()) => { const e = [...new Set(slips.map(s => closeEnd(s.date, close)))].sort(); return e.filter(x => x <= today).at(-1) || e[0] || closeEnd(today, close); };
+// はじめに選ぶ締め: もう締まった期間に請求していない伝票があればその中の新しいもの、なければ最初に伝票がある期間。前回の締めより前の漏れは、別に知らせる
+export function firstEnd(slips, close, last = '', today = ymd()) {
+  const fresh = slips.filter(s => s.date > last), e = [...new Set((fresh.length ? fresh : slips).map(s => closeEnd(s.date, close)))].sort();
+  return e.filter(x => x <= today).at(-1) || e[0] || closeEnd(today, close);
+}
+// 締め日が過ぎたのに、まだ請求していない伝票があるか
+export const isLate = (slips, close, today = ymd()) => slips.some(s => closeEnd(s.date, close) < today);
+// 書きかけ(下書き)の掛売りの伝票
+export const drafts = key => db.docs.filter(d => isSlip(d) && !live(d) && !isCash(d) && d.customer.name.trim() && (!key || keyOf(d) === key)).sort((a, b) => a.date.localeCompare(b.date));
 
 // 入金。請求書ごとに d.payments = [{ id, date, amount, how }]。記録のない「入金済み」(以前のデータ)は全額受け取ったとみなす
 export const totalOf = d => totals(d, db.me.round).total;
