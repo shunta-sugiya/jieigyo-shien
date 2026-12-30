@@ -42,7 +42,7 @@ export function artOf(doc) { const s = doc.stamp; if (!s) return null; const a =
 const idOf = a => { let h = 5381, g = 52711; for (const c of JSON.stringify(a)) { h = h * 33 ^ c.charCodeAt(0); g = g * 31 ^ c.charCodeAt(0); } return (h >>> 0).toString(36) + (g >>> 0).toString(36); };
 export async function settle(doc) {
   if (doc.stamp !== true) return; const a = await ensure(); if (!a) throw new Error('印がない'); const id = idOf(a);
-  const used = new Set(S.db.docs.map(d => d.stamp?.id)); for (const k in S.db.arts) if (!used.has(k)) delete S.db.arts[k];
+  const used = new Set(S.db.docs.flatMap(d => [d.stamp?.id, d.stampWas?.id])); for (const k in S.db.arts) if (!used.has(k)) delete S.db.arts[k];
   S.db.arts[id] = a; doc.stamp = { id, size: config().size }; S.save();
 }
 export function svg(a, cls = '') {

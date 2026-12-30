@@ -16,7 +16,7 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 const { KIND, yen, jpDate } = S;
 const WORD = { ...KIND, slip: '伝票' }, listOf = d => d.kind === 'slip' ? '#/' : '#/docs';
 // アプリの版。公開のたびに、sw.js の VERSION と一緒に上げる(違うと新しい版が取り込まれない)
-const VERSION = 11, RELEASED = '2026-12-30';
+const VERSION = 12, RELEASED = '2026-12-30';
 let reg = null, stale = false, asked = false, checked = Date.now();
 const I = { doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', box: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   truck: '<path d="M3 6h11v11H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>', yen: '<path d="M6 4l6 8 6-8M12 12v8M7 13h10M7 16.500h10"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', ok: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
@@ -25,17 +25,29 @@ const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</
 const STATUS = { quote: { draft: '下書き', made: '作成済み', sent: '送付済み', done: '成約' }, invoice: { draft: '下書き', made: '作成済み', sent: '送付済み', done: '入金済み' } };
 // 状態ごとの「次にすること」。[次の状態, ボタンの文字]。伝票と請求書の状態は ledger.js
 const NEXT = { quote: { made: ['sent', '送付済みにする'], sent: ['done', '成約にする'] } };
-const PREV = { sent: 'made', done: 'sent' };
+const PREV = { made: 'draft', sent: 'made', done: 'sent' };
 const badge = (d, inv) => { const [c, t] = d.kind === 'slip' ? L.slipState(d, inv) : L.cashInv(d) && d.status === 'done' ? ['done', 'その場で集金'] : [d.status, STATUS[d.kind][d.status]]; return `<span class="tag ${c}">${t}</span>`; };
 const stateBox = d => { if (d.kind === 'slip') return led.slipBox(d); if (d.kind === 'invoice') return led.invoiceBox(d); const n = NEXT[d.kind][d.status], p = PREV[d.status];
   return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${n ? `<button class="btn" data-s="${n[0]}">${n[1]}</button>` : ''}${p ? `<button class="btn ghost" data-s="${p}">「${STATUS[d.kind][p]}」に戻す</button>` : ''}`; };
 
 let timer;
+// お知らせは、メニューや下のボタンのすぐ上に出す。画面のほかの所を押すか、移るか、払うと、すぐ消える
+let shownAt = 0;
+function liftNotes() { const on = [$('#bar'), $('#selbar'), $('#tabs'), $('#calc').open ? null : dlg.open && dlg.querySelector('.dock')].filter(x => x?.getClientRects?.().length).map(x => x.getBoundingClientRect().top).filter(y => y > innerHeight * .3 && y < innerHeight);
+  for (const x of ['#toast', '#undo']) $(x).style.bottom = on.length ? innerHeight - Math.min(...on) + 10 + 'px' : ''; }
+const hideNotes = () => { $('#toast').classList.remove('on'); $('#undo').classList.remove('on'); clearTimeout(timer); clearTimeout(undoBar.t); };
+const showNote = el => { shownAt = performance.now(); el.classList.add('on'); requestAnimationFrame(liftNotes); };
 function toast(t) { const el = $('#toast'); el.textContent = t; try { el.hidePopover(); el.showPopover(); } catch { } // シートより手前に出す
-  $('#toast').classList.add('on'); clearTimeout(timer); timer = setTimeout(() => $('#toast').classList.remove('on'), 2600); }
+  showNote(el); clearTimeout(timer); timer = setTimeout(() => $('#toast').classList.remove('on'), 2600); }
 // 消した直後だけ「元に戻す」を出す
-function undoBar(t, back) { $('#toast').classList.remove('on'); const u = $('#undo'); u.innerHTML = `<span>${esc(t)}</span><button>元に戻す</button>`; u.classList.add('on'); clearTimeout(undoBar.t); const hide = () => u.classList.remove('on'); undoBar.t = setTimeout(hide, 12000);
-  u.onclick = e => { if (!e.target.closest('button')) return; hide(); if (back()) { route(); toast('元に戻しました'); } }; }
+function undoBar(t, back, ms = 7000) { hideNotes(); const u = $('#undo'); u.innerHTML = `<span>${esc(t)}</span><button>元に戻す</button>`; u.style.transform = u.style.opacity = ''; showNote(u); undoBar.t = setTimeout(hideNotes, ms);
+  u.onclick = e => { if (!e.target.closest('button')) return; hideNotes(); if (back()) { route(); toast('元に戻しました'); } }; }
+// 押したときだけ消す。押した操作そのものは止めない。画面を送っただけでは消さない
+{ let at = null; addEventListener('pointerdown', e => { at = e.isPrimary && !e.target.closest?.('#undo') ? { x: e.clientX, y: e.clientY } : null; }, true);
+  addEventListener('pointerup', e => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) < 10) hideNotes(); at = null; }, true);
+  const u = $('#undo'); let from = null; u.addEventListener('touchstart', e => { const t = e.touches[0]; from = { x: t.clientX, y: t.clientY }; }, { passive: true });
+  u.addEventListener('touchmove', e => { if (!from) return; const t = e.touches[0], dx = t.clientX - from.x, dy = t.clientY - from.y; if (Math.hypot(dx, dy) > 40) { from = null; hideNotes(); } else u.style.transform = `translate(calc(-50% + ${dx}px),${dy}px)`; }, { passive: true });
+  u.addEventListener('touchend', () => { from = null; u.style.transform = ''; }); }
 function save() { if (!S.save()) toast('保存できませんでした。端末の空き容量を確認してください'); }
 // 戻る操作で今の画面に戻ってこないように、履歴を置き換えて移る
 const swap = h => { history.replaceState(null, '', h); route(); };
@@ -281,7 +293,7 @@ function home(sl = slips) {
   <div class="make">${sl ? `<button class="new" data-new="slip">${ic('plus')}伝票を書く</button>` : `<button class="new" data-inv>${ic('plus')}請求書を作る</button><button class="new alt" data-new="quote">${ic('plus')}見積書を作る</button>`}</div>
   ${stale ? `<div class="note" id="bknote"><b>バックアップを保存しましょう</b><p>${stale.first ? 'まだ一度も保存していません。' : `前回から${stale.days}日たち、そのあとに変わった内容があります。`}iPhoneが壊れたり、なくしたりすると、書類も一緒になくなります。</p><button class="btn main" data-bk="now">保存する</button><button class="btn ghost" data-bk="later">あとで</button></div>` : ''}
   ${odd.length ? `<div class="note warn"><b>税率を確かめてほしい書類があります</b><ul>${odd.map(d => `<li><a href="#/edit/${d.id}">${esc(d.customer.name || '得意先が未入力')}（${WORD[d.kind]} ${esc(d.no)}）</a></li>`).join('')}</ul></div>` : ''}
-  ${pool.length ? `${selectBtn(sl ? '書いた伝票' : '作った書類', pool.length)}<div class="seg">${(sl ? [['all', 'すべて'], ['open', '未請求'], ['cash', '集金済み']] : [['all', 'すべて'], ['quote', '見積書'], ['invoice', '請求書']]).map(([k, t]) => `<button data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div>
+  ${pool.length ? `${selectBtn(sl ? '書いた伝票' : '作った書類', pool.length)}<div class="seg">${(sl ? [['all', 'すべて'], ['open', '未請求'], ['cash', '集金済み']] : [['all', 'すべて'], ['invoice', '請求書'], ['quote', '見積書']]).map(([k, t]) => `<button data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('')}</div>
   <label class="find">${ic('search')}<input id="q" type="search" aria-label="得意先・番号・金額でさがす" placeholder="${document.body.classList.contains('lg') ? 'さがす' : '得意先・番号・金額でさがす'}" value="${esc(query)}"></label><ul class="list" id="docs"></ul>` : `<p class="sub">${sl ? '書いた伝票' : '作った書類'}は、ここに並びます。</p>`}`;
   const draw = () => {
     const el = $('#docs'); if (!el) return; const q = query.normalize('NFKC').toLowerCase().replace(/[,\s]/g, '');
@@ -310,7 +322,7 @@ function edit(id) {
   const frozen = S.db.editing.before?.stamp?.id && S.db.editing.before.stamp; // 作ったときの印
   const isNew = S.db.editing.isNew, draft = d.status === 'draft';
   // 途中で戻るとき。変えていなければそのまま戻り、変えていれば選んでもらう
-  const discard = () => { const e = S.db.editing; S.endEdit(); guard = null; if (e.isNew) { const back = S.removeDoc(d, false); swap(LIST); undoBar('入力を破棄しました', back); } else { S.db.docs[S.db.docs.indexOf(d)] = e.before; save(); swap(draft ? LIST : '#/view/' + id); toast('直す前の内容に戻しました'); } };
+  const discard = () => { const e = S.db.editing; S.endEdit(); guard = null; if (e.isNew) { const back = S.removeDoc(d, false); swap(LIST); undoBar('入力を破棄しました', back, 4000); } else { S.db.docs[S.db.docs.indexOf(d)] = e.before; save(); swap(draft ? LIST : '#/view/' + id); toast('直す前の内容に戻しました'); } };
   const keep = () => { d.kept = true; S.endEdit(); save(); guard = null; toast('下書きに保存しました'); };
   const leave = to => { if (!S.edited()) { const e = S.db.editing; S.endEdit(); guard = null; if (e?.isNew) S.removeDoc(d, false); save(); return swap(to); }
     modal(`<h2>${draft ? '入力の途中です' : '変更を保存しますか？'}</h2><p>${draft ? '下書きに保存すると、あとで続きから入力できます。' : '破棄すると、直す前の内容に戻ります。'}</p><button class="btn main" data-x="save">${draft ? '下書き保存' : '変更を保存'}</button><button class="btn danger" data-x="drop">${isNew ? '破棄する' : '変更を破棄'}</button>`, {
@@ -405,6 +417,8 @@ async function view(id) {
     <ul class="list more">${li('edit', 'edit', '内容を直す')}${d.kind === 'quote' ? li('toslip', 'truck', 'この見積りから伝票を作る') + li('toinv', 'swap', 'この見積りから請求書を作る') : ''}${li('dup', 'copy', '写して新しく作る')}${li('del', 'trash', '削除する', 'red')}</ul></div>`;
   main.onchange = e => { if (e.target.matches('[data-deliver]')) { setDeliver(d, e.target.value); view(id); } };
   let file;
+  // 下書きに戻して、続きを入力する画面へ。番号も中身もそのまま。伝票から入った行(l.slip)も残すので、その伝票がほかの請求書に入ることはない
+  const toDraft = () => { if (led.locked(d) || d.status !== 'made' || d.payments?.length) return; d.status = 'draft'; d.kept = true; save(); swap('#/edit/' + id); toast('「下書き」に戻しました'); };
   const setStatus = s => { if (slip) return; if (s !== 'done') d.closed = false; d.status = s; save(); $('#state').innerHTML = stateBox(d); };
   const copyDoc = kind => { const n = S.newDoc(kind); const lines = S.filled(d).map(({ taxOk, slip, ref, src, ...l }) => ({ ...l, id: S.uid(), date: kind === 'invoice' ? n.date : '', auto: S.isReduced(l.tax) && l.auto !== false })); lines.forEach(l => S.autoTax(n, l));
     if (kind === 'slip') lines.forEach(l => P.putPrice({ ...n, customer: d.customer }, l));
@@ -418,8 +432,9 @@ async function view(id) {
   const airprint = '<p>次の画面を下に進めて<b>「プリント」</b>を選びます。iPhoneと同じWi-Fiにある、AirPrint対応のプリンターで印刷できます。</p>';
   const printOut = async () => { if (isIOS && canShare()) await share(); else window.print(); };
   const none = t => `<p class="note">${t}が登録されていません。「内容を直す」の得意先で入れると、ここに出ます。</p>`;
-  main.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (led.boxClick(b, d, () => { if (slip) view(id); else $('#state').innerHTML = stateBox(d); })) return; if (b.dataset.tax) { taxAct(b, d); return view(id); } if (b.dataset.s) { setStatus(b.dataset.s); return toast(`「${STATUS[d.kind][d.status]}」にしました`); } const a = b.dataset.a;
+  main.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (led.boxClick(b, d, () => { if (slip) view(id); else $('#state').innerHTML = stateBox(d); })) return; if (b.dataset.tax) { taxAct(b, d); return view(id); } if (b.dataset.s === 'draft') return toDraft(); if (b.dataset.s) { setStatus(b.dataset.s); return toast(`「${STATUS[d.kind][d.status]}」にしました`); } const a = b.dataset.a;
     if (a === 'edit' && !led.locked(d)) go('#/edit/' + id);
+    if (a === 'stamp' || a === 'nostamp') { if (a === 'stamp') d.stamp = d.stampWas && S.db.arts[d.stampWas.id] ? d.stampWas : true; else d.stampWas = d.stamp; if (a === 'nostamp') d.stamp = false; else delete d.stampWas; d.updated = Date.now(); save(); const y = scrollY; view(id).then(() => scrollTo(0, y)); return toast(a === 'stamp' ? '印を載せました' : '印を外しました'); }
     if (a === 'dup') copyDoc(d.kind);
     if (a === 'toinv') copyDoc('invoice');
     if (a === 'toslip') copyDoc('slip');
@@ -437,6 +452,8 @@ async function view(id) {
     if (!location.hash.endsWith(id)) return;
     const pages = layout(d), bad = missing([d.customer.name, d.customer.address, d.note, S.db.me.name, S.db.me.person, S.db.me.address, S.db.me.bank, ...d.lines.map(l => l.name)].join(''));
     $('#pages').replaceChildren(...toSVG(pages)); $('#print').replaceChildren(...toSVG(pages));
+    // 印は、直す画面を開かなくても、ここで載せたり外したりできる
+    if (T.config().use || d.stamp) $('#pages').insertAdjacentHTML('afterbegin', T.artOf(d) ? '<button class="btn ghost" data-a="nostamp">屋号の印を外す</button>' : noStamp ? '' : '<button class="btn" data-a="stamp">屋号の印を載せる</button>');
     if (noStamp) $('#pages').insertAdjacentHTML('afterbegin', `<p class="note warn">${esc(noStamp)}、屋号を文字で載せています。</p>`);
     if (bad.length) $('#pages').insertAdjacentHTML('afterbegin', `<p class="note warn">表示できない文字があります（${esc(bad.join(' '))}）。書類では「〓」になります。</p>`);
     file = new File([await toPDF(d, pages)], S.fileName(d), { type: 'application/pdf' });
@@ -551,7 +568,7 @@ function settings() {
 }
 
 // ---- 画面の切り替え ----
-const TABS = [['#/', '伝票', 'truck'], ['#/docs', '請求書', 'doc'], ['#/money', 'お金', 'yen'], ['#/more', 'その他', 'more']];
+const TABS = [['#/', '伝票', 'truck'], ['#/docs', '請求書<br>見積書', 'doc'], ['#/money', 'お金', 'yen'], ['#/more', 'その他', 'more']];
 const led = ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge });
 const book2 = pricebook({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, head, go, bookForm, CANCEL, undoBar, indexBar, wireIndex, pickAll });
 // 書類の入力中に、戻るボタンや画面の端からのスワイプで離れようとしたら、いったん元の画面に戻して確かめる
@@ -560,12 +577,12 @@ function route() {
   if (guard && location.hash !== guard.hash) { const to = location.hash || '#/'; history.pushState(null, '', guard.hash);
     if (calc.open) return calc.close(); if (dlg.open) return void dismiss(); return guard.leave(to); }
   guard = null;
-  const h = location.hash || '#/', [, p, id] = h.split('/'); rowPrice = null; dlg.onclose = null; if (calc.open) calc.close(); if (dlg.open) dlg.close(); picked = null; document.body.classList.remove('selecting'); if (h !== '#/' && h !== '#/docs') { $('#undo').classList.remove('on'); } main.className = ''; document.body.classList.remove('editing'); main.oninput = main.onclick = main.onchange = null; $('#print').replaceChildren();
+  const h = location.hash || '#/', [, p, id] = h.split('/'); rowPrice = null; dlg.onclose = null; if (calc.open) calc.close(); if (dlg.open) dlg.close(); picked = null; document.body.classList.remove('selecting'); if (performance.now() - shownAt > 400) hideNotes(); main.className = ''; document.body.classList.remove('editing'); main.oninput = main.onclick = main.onchange = null; $('#print').replaceChildren();
   const sub = ['customers', 'products', 'settings'].includes(p), of = p === 'edit' || p === 'view' ? S.db.docs.find(d => d.id === id) : null; parent = sub ? '#/more' : '';
   const cur = sub || p === 'more' ? '#/more' : p === 'money' || p === 'acct' ? '#/money' : p === 'docs' || p === 'bill' || (of && of.kind !== 'slip') ? '#/docs' : '#/';
-  $('#tabs').innerHTML = TABS.map(([u, t, i]) => `<a href="${u}"${u === cur ? ' aria-current="page"' : ''}>${ic(i)}${t}</a>`).join('');
+  $('#tabs').innerHTML = TABS.map(([u, t, i]) => `<a href="${u}"${u === cur ? ' aria-current="page"' : ''}>${ic(i)}<span>${t}</span></a>`).join('');
   p === 'edit' ? edit(id) : p === 'view' ? view(id) : p === 'customers' || p === 'products' ? book(p, decodeURIComponent(id || '')) : p === 'settings' ? settings() : p === 'bill' ? led.bill(decodeURIComponent(id || '')) : p === 'acct' ? led.account(decodeURIComponent(id || '')) : p === 'money' ? led.money() : p === 'more' ? led.more() : home(p !== 'docs');
-  scrollTo(0, 0);
+  scrollTo(0, 0); requestAnimationFrame(liftNotes);
 }
 $('#top').onclick = e => { const b = e.target.closest('[data-back]'); if (b) guard ? guard.leave(b.dataset.back) : go(b.dataset.back); };
 addEventListener('hashchange', route);
