@@ -5,7 +5,7 @@ import * as P from './prices.js';
 import { ledger } from './ledger.js';
 import { pricebook } from './pricebook.js';
 import { telHyphen, zipHyphen } from './tel.js';
-import { decode, parseCards, same, gaps } from './vcf.js';
+import { decode, parseCards, same, gaps, target, twin } from './vcf.js';
 import * as B from './backup.js';
 import * as T from './stamp.js';
 import { stampSettings } from './stampset.js';
@@ -17,7 +17,7 @@ const standalone = matchMedia('(display-mode: standalone)').matches || navigator
 const { KIND, yen, jpDate } = S;
 const WORD = { ...KIND, slip: '伝票' }, listOf = d => d.kind === 'slip' ? '#/' : '#/docs';
 // アプリの版。公開のたびに、sw.js の VERSION と一緒に上げる(違うと新しい版が取り込まれない)
-const VERSION = 13, RELEASED = '2026-12-30';
+const VERSION = 14, RELEASED = '2026-12-30';
 let reg = null, stale = false, asked = false, checked = Date.now();
 const I = { doc: '<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4"/>', people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20c.5-4 3-6 6.500-6s6 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>', box: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   truck: '<path d="M3 6h11v11H3zM14 10h4l3 3v4h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>', yen: '<path d="M6 4l6 8 6-8M12 12v8M7 13h10M7 16.500h10"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', ok: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
@@ -499,18 +499,20 @@ function importGuide() {
 }
 function importList(cards, skipped, top = 0, word = '') {
   const back = () => importList(cards, skipped, 0, $('#vq')?.value || word);
-  const state = c => { const o = same(S.db.customers, c); return !o ? '' : Object.keys(gaps(o, c)).length ? `登録済みの「${esc(o.name)}」の空いている項目に足します` : `「${esc(o.name)}」として登録済みです`; };
-  modal(`<h2>取り込む人を選ぶ</h2>${skipped ? `<p class="sub">名前のない${skipped}件は除きました。</p>` : ''}${cards.length > RECENT ? finder('vq', '名前でさがす') : ''}<button class="btn" data-x="all"></button><ul class="list" id="vl">${cards.map(c => `<li data-n="${c.id}"><label class="row pickrow"><input type="checkbox" data-c="${c.id}"${c.on ? ' checked' : ''}><span class="g"><b>${esc(c.name)} ${esc(c.honor)}</b><span class="sub">${meta('customers', c) || '電話と住所はありません'}</span>${state(c) ? `<span class="sub was">${state(c)}</span>` : ''}</span></label><button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す">${ic('edit')}</button></li>`).join('')}</ul>
+  // 名前が違って電話番号などが同じ相手は、知らせて選んでもらう。同じファイルの中どうしなら、はじめは別の相手にする
+  const tw = new Map(twin(S.db.customers, cards).map((t, i) => [cards[i], t])); for (const [c, t] of tw) if (t?.why) c.sep ??= t.file;
+  const state = c => { const t = tw.get(c); if (t?.why) return `${t.file ? '' : '登録済みの'}「${esc(t.o.name)}」と${t.why}が同じです`; if (t) return `「${esc(t.o.name)}」が2件あります。1件にまとめます`; const o = same(S.db.customers, c); return !o ? '' : Object.keys(gaps(o, c)).length ? `登録済みの「${esc(o.name)}」の空いている項目に足します` : `「${esc(o.name)}」として登録済みです`; };
+  modal(`<h2>取り込む人を選ぶ</h2>${skipped ? `<p class="sub">名前のない${skipped}件は除きました。</p>` : ''}${cards.length > RECENT ? finder('vq', '名前でさがす') : ''}<button class="btn" data-x="all"></button><ul class="list" id="vl">${cards.map(c => `<li data-n="${c.id}"${tw.get(c)?.why ? ' class="tw"' : ''}><label class="row pickrow"><input type="checkbox" data-c="${c.id}"${c.on ? ' checked' : ''}><span class="g"><b>${esc(c.name)} ${esc(c.honor)}</b><span class="sub">${meta('customers', c) || '電話と住所はありません'}</span>${state(c) ? `<span class="sub was">${state(c)}</span>` : ''}</span></label><button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す">${ic('edit')}</button>${tw.get(c)?.why ? `<label class="row pickrow sepr"><input type="checkbox" data-s="${c.id}"${c.sep ? ' checked' : ''}><span class="g">別の相手として登録する<span class="sub">外すと「${esc(tw.get(c).o.name)}」にまとめます</span></span></label>` : ''}</li>`).join('')}</ul>
     ${CANCEL}<button class="btn main" data-x="ok"></button>`, {
     all: () => { const vis = shown(), on = vis.some(c => !c.on); vis.forEach(c => { c.on = on; dlg.querySelector(`[data-c="${c.id}"]`).checked = on; }); count(); return false; },
     fix: b => { importEdit(cards.find(c => c.id === b.dataset.id), back); return false; },
     cancel: () => { }, ok: () => { const before = JSON.stringify(S.db.customers); let add = 0, fill = 0;
-      for (const c of cards.filter(c => c.on)) { const o = same(S.db.customers, c), { name, kana, honor, zip, address, tel, fax, email } = c;
+      for (const c of cards.filter(c => c.on)) { const o = target(S.db.customers, c), { name, kana, honor, zip, address, tel, fax, email } = c;
         if (o) { const g = gaps(o, c); if (Object.keys(g).length) { Object.assign(o, g); fill++; } } else { S.db.customers.push({ id: S.uid(), name, kana, honor, zip, address, tel, fax, email }); add++; } }
       save(); book('customers'); undoBar(add || fill ? [add && `${add}件を登録`, fill && `${fill}件に足りない項目を追加`].filter(Boolean).join('、') + 'しました' : '新しく足す内容はありませんでした', () => { S.db.customers = JSON.parse(before); return S.save(); }); } }, '');
   const shown = () => { const w = S.plain($('#vq')?.value); return cards.filter(c => match(c, w)); };
   const count = () => { const n = cards.filter(c => c.on).length, b = dlg.querySelector('[data-x=ok]'), v = shown(); b.textContent = n ? `${n}件を登録` : '登録する'; b.disabled = !n; dlg.querySelector('[data-x=all]').textContent = v.every(c => c.on) ? 'すべて外す' : `すべて選ぶ（${v.length}件）`; };
-  dlg.onchange = e => { const c = cards.find(c => c.id === e.target.dataset.c); if (c) { c.on = e.target.checked; count(); } };
+  dlg.onchange = e => { const c = cards.find(c => c.id === e.target.dataset.c); if (c) { c.on = e.target.checked; count(); } const s = cards.find(c => c.id === e.target.dataset.s); if (s) s.sep = e.target.checked; };
   const draw = () => { const v = new Set(shown().map(c => c.id)); dlg.querySelectorAll('#vl li').forEach(li => { li.hidden = !v.has(li.dataset.n); }); count(); };
   if ($('#vq')) { $('#vq').value = word; $('#vq').oninput = draw; } draw(); dlg.scrollTop = top;
 }

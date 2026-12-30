@@ -38,6 +38,21 @@ const plain = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/株�
 const num = s => String(s ?? '').normalize('NFKC').replace(/\D/g, '');
 // 登録済みの同じ相手を探す。名前(株式会社などの違いは無視)、電話、FAX、メールのどれかが同じなら同じ相手とみなす
 export const same = (list, c) => list.find(o => plain(o.name) === plain(c.name) && plain(c.name)) || list.find(o => (num(c.tel) && num(o.tel) === num(c.tel)) || (num(c.fax) && num(o.fax) === num(c.fax)) || (c.email && o.email.trim().toLowerCase() === c.email.toLowerCase()));
+const sameName = (list, c) => list.find(o => plain(o.name) && plain(o.name) === plain(c.name));
+// 取り込むときの相手。sep(別の相手として登録する)なら、名前が同じときだけ同じ相手とみなす
+export const target = (list, c) => c.sep ? sameName(list, c) : same(list, c);
+// 名前は違うのに電話番号などが同じ相手を、登録済みと、同じファイルの前の連絡先から探す。{ o, file: ファイルの中の相手か, why: 同じ項目(名前が同じなら空) }
+export function twin(list, cards) {
+  const names = new Map(), keys = new Map(), of = c => [['電話番号', num(c.tel) && 't' + num(c.tel)], ['FAX番号', num(c.fax) && 'f' + num(c.fax)], ['メール', c.email && 'm' + c.email.trim().toLowerCase()]].filter(x => x[1]);
+  return cards.map(c => {
+    const n = plain(c.name), reg = same(list, c); let r = null;
+    if (reg) r = n && plain(reg.name) === n ? null : { o: reg, file: false, why: of(c).find(([, k]) => of(reg).some(x => x[1] === k))?.[0] || '電話番号' };
+    else if (names.has(n)) r = { o: names.get(n), file: true, why: '' };
+    else { const h = of(c).find(([, k]) => keys.has(k)); if (h) r = { o: keys.get(h[1]), file: true, why: h[0] }; }
+    if (n && !names.has(n)) names.set(n, c); for (const [, k] of of(c)) if (!keys.has(k)) keys.set(k, c);
+    return r;
+  });
+}
 // 空いている項目だけを返す。郵便番号と住所は、別の場所どうしが混ざらないように組で見る
 export function gaps(o, c) {
   const g = {}; for (const k of ['tel', 'fax', 'email']) if (!o[k].trim() && c[k]) g[k] = c[k];
