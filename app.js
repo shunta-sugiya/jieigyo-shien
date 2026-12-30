@@ -17,7 +17,7 @@ const STATUS = { quote: { draft: '下書き', made: '作成済み', sent: '送�
 // 状態ごとの「次にすること」。[次の状態, ボタンの文字]。伝票と請求書の状態は ledger.js
 const NEXT = { quote: { made: ['sent', '送付済みにする'], sent: ['done', '成約にする'] } };
 const PREV = { sent: 'made', done: 'sent' };
-const badge = (d, inv) => { const [c, t] = d.kind === 'slip' ? L.slipState(d, inv) : [d.status, STATUS[d.kind][d.status]]; return `<span class="tag ${c}">${t}</span>`; };
+const badge = (d, inv) => { const [c, t] = d.kind === 'slip' ? L.slipState(d, inv) : L.cashInv(d) && d.status === 'done' ? ['done', 'その場で集金'] : [d.status, STATUS[d.kind][d.status]]; return `<span class="tag ${c}">${t}</span>`; };
 const stateBox = d => { if (d.kind === 'slip') return led.slipBox(d); if (d.kind === 'invoice') return led.invoiceBox(d); const n = NEXT[d.kind][d.status], p = PREV[d.status];
   return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${n ? `<button class="btn" data-s="${n[0]}">${n[1]}</button>` : ''}${p ? `<button class="btn ghost" data-s="${p}">「${STATUS[d.kind][p]}」に戻す</button>` : ''}`; };
 
@@ -227,25 +227,25 @@ function edit(id) {
       save: () => { if (draft) { keep(); swap(to); } else { dlg.close(); finish(); return false; } }, drop: () => { discard(); } }, '入力を続ける'); };
   guard = { hash: '#/edit/' + id, leave };
   const touch = () => { d.updated = Date.now(); save(); };
-  const dueMsg = () => !slip && d.due && d.date && d.due < d.date ? `${inv ? 'お支払期限' : '有効期限'}が発行日より前になっています。` : '';
+  const dueMsg = () => !slip && !L.cashInv(d) && d.due && d.date && d.due < d.date ? `${inv ? 'お支払期限' : '有効期限'}が発行日より前になっています。` : '';
   const draw = () => {
     const t = S.totals(d, r), c = d.customer, info = [c.address, c.tel && 'TEL ' + telHyphen(c.tel), c.fax && 'FAX ' + telHyphen(c.fax), c.email].filter(Boolean).map(x => `<span class="${/^(TEL|FAX)/.test(x) ? 'nb' : 'it'}">${esc(x)}</span>`).join(' ');
     main.innerHTML = `<div id="errs"></div><h2>${slip ? '得意先' : '宛先'}</h2><ul class="list"><li><button class="row go" data-a="cust"><span class="g"><b${c.name ? '' : ' class="ph"'}>${esc(c.name ? c.name + ' ' + c.honor : slip ? '得意先を入れる' : '宛先を入れる')}</b>${info ? `<span class="sub">${info}</span>` : ''}</span>${ic('next')}</button></li></ul>${inv ? led.slipNote(d) : ''}
-      ${slip ? `<h2>売り方</h2><div class="seg two-way" role="group" aria-label="売り方">${[['credit', '掛売り'], ['cash', 'その場で集金']].map(([k, t]) => `<button data-a="pay" data-v="${k}" aria-pressed="${d.pay === k}">${t}</button>`).join('')}</div><p class="sub foot">${d.pay === 'cash' ? '代金を受け取った伝票です。納品書が領収書を兼ねます。' : 'あとで請求書にまとめます。'}</p>` : ''}
+      ${slip || (inv && !d.payments?.length && !d.lines.some(l => l.slip)) ? `<h2>売り方</h2><div class="seg two-way" role="group" aria-label="売り方">${[['credit', '掛売り'], ['cash', 'その場で集金']].map(([k, t]) => `<button data-a="pay" data-v="${k}" aria-pressed="${(d.pay || 'credit') === k}">${t}</button>`).join('')}</div><p class="sub foot">${d.pay === 'cash' ? slip ? '代金を受け取った伝票です。納品書が領収書を兼ねます。' : '代金を受け取り済みとして記録します。' : slip ? 'あとで請求書にまとめます。' : 'あとで代金を受け取ります。'}</p>` : ''}
       <h2>商品</h2><ul class="list">${d.lines.map((l, i) => `<li><button class="row go wrap" data-a="line" data-i="${i}"><span class="g"><b>${esc(l.name || '（品名なし）')}</b><span class="sub">${[l.ref && '伝票 ' + esc(l.ref), inv && l.date && jpDate(l.date).replace(/^\d+年/, ''), `${esc(l.qty)}${esc(l.unit)} × ${(S.num(l.price) || 0).toLocaleString('ja-JP')}円`, `税${l.tax}%`].filter(Boolean).map(x => `<span class="nb">${x}</span>`).join('')}</span></span><span class="amt">${yen(S.lineAmount(l, r))}</span></button></li>`).join('')}
       <li><button class="row add" data-a="add">${ic('plus')}商品を足す</button></li>${d.lines.length ? `<li><button class="row add" data-a="disc">${ic('plus')}値引きを足す</button></li>` : ''}</ul>
       ${d.lines.length ? `<div class="card">${t.rates.map(x => `<p class="sum"><span>${x.rate}%対象</span><span>${yen(x.base)}</span></p><p class="sum"><span>消費税（${x.rate}%）</span><span>${yen(x.tax)}</span></p>`).join('')}</div>` : ''}
       ${taxNote(d)}
-      <h2>日付と番号</h2>${form(field(slip ? '納品日' : '発行日', 'date', d.date, { type: 'date' }), slip ? '' : field(inv ? 'お支払期限' : '有効期限', 'due', d.due, { type: 'date' }), !quote ? '' : field('納品予定日', 'deliver', d.deliver || '', { type: 'date' }), field(slip ? '伝票番号' : inv ? '請求番号' : '見積番号', 'no', d.no))}<p class="foot red" id="duemsg" role="status">${dueMsg()}</p>${!quote ? '' : '<p class="sub foot">納品予定日は、食品の税率を決めるために使います。書類には載りません。</p>'}
+      <h2>日付と番号</h2>${form(field(slip ? '納品日' : '発行日', 'date', d.date, { type: 'date' }), slip || L.cashInv(d) ? '' : field(inv ? 'お支払期限' : '有効期限', 'due', d.due, { type: 'date' }), !quote ? '' : field('納品予定日', 'deliver', d.deliver || '', { type: 'date' }), field(slip ? '伝票番号' : inv ? '請求番号' : '見積番号', 'no', d.no))}<p class="foot red" id="duemsg" role="status">${dueMsg()}</p>${!quote ? '' : '<p class="sub foot">納品予定日は、食品の税率を決めるために使います。書類には載りません。</p>'}
       <h2>備考</h2>${form(field('書類に載せる備考', 'note', d.note, { area: 3, hint: 'なくても大丈夫です' }))}
       <button class="btn danger" data-a="del">${isNew ? '入力を破棄する' : `この${WORD[d.kind]}を削除する`}</button>
       <div id="bar" class="glass"><div class="tot"><span class="sub">合計（税込${slip && d.pay !== 'cash' ? 'の目安' : ''}）</span><strong>${yen(t.total)}</strong></div><button class="btn main" data-a="done">${draft ? '作成する' : '変更を保存'}</button></div>`;
   };
   // 見積書の日付を変えたら、「自動」の行の税率を決め直す。入力欄を作り直さないよう、離れてから描く
   let base = d.date;
-  draw(); bind(main, () => d, k => { if (k === 'date' && d.date && !slip) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); $('[data-k=due]').value = d.due; } base = d.date; } if (!slip && (k === 'date' || k === 'due')) $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
+  draw(); bind(main, () => d, k => { if (k === 'date' && d.date && !slip) { if (base && d.due === S.dueOf(d.kind, base)) { d.due = S.dueOf(d.kind, d.date); const el = $('[data-k=due]'); if (el) el.value = d.due; } base = d.date; } if (!slip && (k === 'date' || k === 'due')) $('#duemsg').textContent = dueMsg(); if (!inv && (k === 'date' || k === 'deliver')) d.lines.forEach(l => S.autoTax(d, l)); touch(); });
   main.onchange = e => { if (e.target.matches('[data-deliver]')) { setDeliver(d, e.target.value); draw(); } else if (['date', 'deliver'].includes(e.target.dataset.k)) e.target.onblur = () => setTimeout(() => { if (location.hash === '#/edit/' + id && !dlg.open && !document.activeElement?.dataset?.k) draw(); }); };
-  const custUse = ({ id, ...c }) => { d.customer = { ...c, cid: id }; if (slip && !d.payPicked) d.pay = L.payOf(d.customer); touch(); draw(); dlg.close(); };
+  const custUse = ({ id, ...c }) => { d.customer = { ...c, cid: id }; if (!d.payPicked) { if (slip) d.pay = L.payOf(d.customer); else if (inv && draft && !d.lines.some(l => l.slip)) d.pay = L.custOf(d.customer)?.pay === 'cash' ? 'cash' : 'credit'; } touch(); draw(); dlg.close(); };
   const pen = c => `<button class="pen" data-x="fix" data-id="${c.id}" aria-label="${esc(c.name)}を直す・消す">${ic('edit')}</button>`;
   const fixCust = (id, back) => { bookForm('customers', S.db.customers.find(c => c.id === id), back, back); return false; };
   const custPick = () => S.db.customers.length ? modal(`<h2>宛先を選ぶ</h2>${S.db.customers.length > RECENT ? '<p class="sub">最近使った宛先</p>' : ''}<ul class="list">${S.byRecent('customers').slice(0, RECENT).map(c => `<li><button class="row" data-x="c" data-id="${c.id}"><b>${esc(c.name)}</b><span class="sub">${esc(c.address)}</span></button>${pen(c)}</li>`).join('')}</ul>${allBtn('customers')}<button class="btn" data-x="new">新しい宛先を登録する</button>`, {
@@ -280,6 +280,7 @@ function edit(id) {
   main.onclick = e => { const x = e.target.closest('[data-tax]'); if (x) { taxAct(x, d); return draw(); } const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
     if (a === 'del') return isNew ? ask('入力を破棄しますか？', '破棄する', discard) : askDelete(d, () => { S.endEdit(); save(); guard = null; swap(LIST); });
     if (a === 'pay') { d.pay = b.dataset.v; d.payPicked = true; touch(); return draw(); }
+    if (a === 'twins') { L.useTwins(d); touch(); return draw(); }
     if (a === 'slips') { L.addSlips(d, L.unbilled(L.keyOf(d))); touch(); return draw(); }
     if (a === 'line' && d.lines[+b.dataset.i].slip) return led.slipLine(d, d.lines[+b.dataset.i], () => { touch(); draw(); });
     if (a === 'me') { if (draft) keep(); return go('#/settings'); }
@@ -316,7 +317,7 @@ async function view(id) {
   let file;
   const setStatus = s => { if (slip) return; if (s !== 'done') d.closed = false; d.status = s; save(); $('#state').innerHTML = stateBox(d); };
   const copyDoc = kind => { const n = S.newDoc(kind); const lines = S.filled(d).map(({ taxOk, slip, ref, src, ...l }) => ({ ...l, id: S.uid(), date: kind === 'invoice' ? n.date : '', auto: S.isReduced(l.tax) && l.auto !== false })); lines.forEach(l => S.autoTax(n, l));
-    S.db.docs.push({ ...n, customer: { ...d.customer }, lines, note: d.kind === kind ? d.note : '', ...(kind === 'slip' && { pay: d.pay || L.payOf(d.customer) }) }); S.startEdit(S.db.docs.at(-1), true, true); save(); go('#/edit/' + n.id); };
+    S.db.docs.push({ ...n, customer: { ...d.customer }, lines, note: d.kind === kind ? d.note : '', ...(kind === 'slip' && { pay: d.pay || L.payOf(d.customer) }), ...(kind === d.kind && d.pay && { pay: d.pay }) }); S.startEdit(S.db.docs.at(-1), true, true); save(); go('#/edit/' + n.id); };
   const canShare = () => { try { return !!file && !!navigator.canShare?.({ files: [file] }); } catch { return false; } };
   const share = async extra => { try { await navigator.share({ files: [file], ...extra }); return true; } catch (e) { if (e.name !== 'AbortError') toast('送る画面を開けませんでした。もう一度押してください'); return false; } };
   const download = () => { const a = document.createElement('a'), u = URL.createObjectURL(file); a.href = u; a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('PDFを保存しました'); };
@@ -336,7 +337,7 @@ async function view(id) {
     if (a === 'print') { if (isIOS && canShare()) modal(`<h2>印刷する</h2>${airprint}<button class="btn main" data-x="go">次へ</button>`, { go: async () => { await printOut(); } }); else printOut(); }
     if (a === 'mail') { const to = d.customer.email.trim(), addr = to ? `<p>送り先のメールアドレス</p><p class="big">${esc(to)}</p><button class="btn" data-x="cp">アドレスをコピー</button>` : none('メールアドレス');
       if (canShare()) modal(`<h2>メールなどで送る</h2>${addr}<p>次の画面で<b>「メール」や「LINE」</b>を選ぶと、PDFが付いた状態で開きます。</p><button class="btn main" data-x="go">次へ</button>`, { cp: () => { copy(to); return false; }, go: async () => { if (await share({ title: subject, text: body })) { sent(); return false; } } });
-      else modal(`<h2>メールで送る</h2>${addr}<ol><li>PDFを保存する</li><li>メールを開き、保存したPDFを添付する</li></ol><button class="btn" data-x="dl">1　PDFを保存</button><a class="btn main" href="mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}">2　メールを開く</a><button class="btn" data-x="ok">送り終わった</button>`, { cp: () => { copy(to); return false; }, dl: () => { download(); return false; }, ok: () => { setStatus('sent'); } }); }
+      else modal(`<h2>メールで送る</h2>${addr}<ol><li>PDFを保存する</li><li>メールを開き、保存したPDFを添付する</li></ol><button class="btn" data-x="dl">1　PDFを保存</button><a class="btn main" href="mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}">2　メールを開く</a><button class="btn" data-x="ok">送り終わった</button>`, { cp: () => { copy(to); return false; }, dl: () => { download(); return false; }, ok: () => { if (S.isOpen(d)) setStatus('sent'); } }); }
     if (a === 'fax') { const no = telHyphen(d.customer.fax.trim());
       modal(`<h2>FAXで送る</h2>${no ? `<p class="sub">送り先のFAX番号</p><p class="big one" style="--n:${no.length}">${esc(no)}</p>` : none('FAX番号')}<ol class="steps"><li>この書類を印刷する${isIOS ? '（次の画面で「プリント」を選ぶ）' : ''}</li><li>固定電話のFAXに紙を入れる</li><li>${no ? '上の番号' : '相手の番号'}を押して送る</li></ol>
       <button class="btn main" data-x="pr">1　印刷する</button><button class="btn" data-x="ok">送り終わった</button>`, { pr: async () => { await printOut(); return false; }, ok: () => { if (S.isOpen(d)) setStatus('sent'); } }); } };

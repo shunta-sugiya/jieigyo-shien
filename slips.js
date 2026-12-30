@@ -1,5 +1,5 @@
 // 伝票・入金・売上の計算。画面は ledger.js、保存は store.js
-import { db, uid, ymd, pad, totals, filled, newDoc, nextNo, dueOf, problems, billedBy } from './store.js';
+import { db, uid, ymd, num, totals, filled, newDoc, nextNo, dueOf, problems, billedBy } from './store.js';
 
 export const CLOSE = [['end', '月末'], ...[5, 10, 15, 20, 25].map(n => [String(n), `毎月${n}日`])];
 export const isSlip = d => d.kind === 'slip', isCash = d => isSlip(d) && d.pay === 'cash';
@@ -43,6 +43,18 @@ export function invoiceFrom(slips, date) {
   db.docs.push(n); if (!problems(n).length) n.status = 'made';
   return n;
 }
+// 手で入力した行と同じ内容の伝票。両方あると売上を二重に数えるので、伝票から入れた形に置き換えられるようにする
+const same = (l, x) => !l.discount && l.name.trim() === x.name.trim() && num(l.qty) === num(x.qty) && num(l.price) === num(x.price);
+export function twins(inv) {
+  const mine = filled(inv).filter(l => !l.slip); if (!mine.length || !inv.customer.name.trim()) return [];
+  const m = billedMap(), key = keyOf(inv), has = inv.lines.some(l => l.slip);
+  return db.docs.filter(s => isSlip(s) && live(s) && !m.has(s.id) && keyOf(s) === key && (!has || isCash(s) === cashInv(inv)) && mine.some(l => (l.date || inv.date) === s.date && filled(s).some(x => same(l, x))));
+}
+export function useTwins(inv) {
+  const all = twins(inv), t = all.filter(s => isCash(s) === isCash(all[0]));
+  inv.lines = inv.lines.filter(l => l.slip || !t.some(s => (l.date || inv.date) === s.date && filled(s).some(x => same(l, x))));
+  addSlips(inv, t); inv.pay = isCash(t[0]) ? 'cash' : 'credit';
+}
 // 請求書の側で税率を直したら、元の伝票もそろえる
 export function syncTax(inv) {
   for (const l of inv.lines) if (l.slip) { const o = db.docs.find(d => d.id === l.slip)?.lines.find(x => x.id === l.src); if (o) { o.tax = l.tax; if (l.taxOk) o.taxOk = l.taxOk; } }
@@ -62,7 +74,10 @@ export const firstEnd = (slips, close, today = ymd()) => { const e = [...new Set
 export const totalOf = d => totals(d, db.me.round).total;
 export const paidOf = d => (d.payments || []).reduce((a, p) => a + p.amount, 0);
 export const restOf = d => d.status === 'done' ? 0 : totalOf(d) - paidOf(d);
+export const cashInv = d => d.kind === 'invoice' && d.pay === 'cash'; // その場で代金を受け取った請求書
 export function settle(d) { // 金額か入金が変わったあと、状態を合わせる
+  if (cashInv(d)) { d.status = 'done'; d.paidOnSpot = true; return; }
+  if (d.paidOnSpot) { delete d.paidOnSpot; if (!d.payments?.length) d.status = 'made'; }
   if (d.closed) return; const had = d.payments?.length;
   if (had) d.status = totalOf(d) - paidOf(d) <= 0 ? 'done' : 'sent';
 }
@@ -92,6 +107,6 @@ export function sales() {
   const m = new Map(), add = (date, k, v) => { const y = (date || '').slice(0, 7); if (!y) return; if (!m.has(y)) m.set(y, { month: y, credit: 0, cash: 0 }); m.get(y)[k] += v; };
   for (const d of db.docs) { if (!live(d)) continue;
     if (isSlip(d)) add(d.date, isCash(d) ? 'cash' : 'credit', totals(d, db.me.round).sub);
-    if (d.kind === 'invoice') for (const l of filled(d)) if (!l.slip) add(l.date || d.date, 'credit', totals({ lines: [l] }, db.me.round).sub); }
+    if (d.kind === 'invoice') for (const l of filled(d)) if (!l.slip) add(l.date || d.date, cashInv(d) ? 'cash' : 'credit', totals({ lines: [l] }, db.me.round).sub); }
   return [...m.values()].sort((a, b) => b.month.localeCompare(a.month));
 }

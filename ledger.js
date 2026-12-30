@@ -3,7 +3,7 @@ import * as S from './store.js';
 import * as L from './slips.js';
 import { telHyphen } from './tel.js';
 const { yen, jpDate } = S, md = s => jpDate(s).replace(/^\d+年/, '');
-const HOW = ['振込', '現金', 'そのほか'];
+const OTHER = 'other', HOW = ['振込', '現金', 'そのほか'];
 
 export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, toast, save, go, swap, head, hero, route, CANCEL, badge }) {
   const row = (href, b, sub, amt, tag = '') => `<li><a class="row doc plain" href="${href}"><span class="g"><b>${esc(b)}</b><span class="sub">${sub}</span></span><span class="e"><span class="amt">${yen(amt)}</span>${tag}</span></a></li>`;
@@ -30,7 +30,7 @@ export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, to
     const draw = () => {
       const list = mine.filter(s => s.date <= sel.end), on = list.filter(s => !sel.off.has(s.id)), later = mine.length - list.length;
       const t = S.totals({ lines: on.flatMap(s => s.lines) }, S.db.me.round);
-      main.innerHTML = `${form(field('得意先', 'key', key, { opts: names }), field('締め日', 'close', close, { opts: L.CLOSE }), field('どこまで請求', 'end', sel.end, { opts: L.closeEnds(mine, close).map(e => [e, `${md(e)}まで`]) }))}
+      main.innerHTML = `${form(field('得意先', 'key', key, { opts: names }), field('締め日', 'close', close, { opts: L.CLOSE }), field('どこまで請求', 'end', sel.free ? OTHER : sel.end, { opts: [...L.closeEnds(mine, close).map(e => [e, `${md(e)}まで`]), [OTHER, 'ほかの日を選ぶ']] }), sel.free ? field('この日まで', 'free', sel.end, { type: 'date' }) : '')}
         <h2>請求する伝票　${on.length}枚</h2>${list.length ? `<ul class="list">${list.map(s => { const y = !sel.off.has(s.id); return `<li><button class="row doc pickrow" data-id="${s.id}" role="checkbox" aria-checked="${y}"><span class="chk">${y ? ic('ok') : ''}</span><span class="g"><b>${md(s.date)}</b><span class="sub">${esc(s.no)}</span></span><span class="amt">${yen(S.totals(s, S.db.me.round).sub)}</span></button></li>`; }).join('')}</ul>` : '<p class="sub">この日までの伝票はありません。</p>'}
         ${later ? `<p class="sub">このあとの日付の伝票が${later}枚あります。次の請求に回ります。</p>` : ''}
         ${on.length ? `<div class="card"><p class="sum"><span>小計（税抜）</span><span>${yen(t.sub)}</span></p>${t.rates.map(r => `<p class="sum"><span>消費税（${r.rate}%）</span><span>${yen(r.tax)}</span></p>`).join('')}</div>` : ''}
@@ -44,7 +44,8 @@ export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, to
     main.onchange = e => { const k = e.target.dataset.k, v = e.target.value;
       if (k === 'key') return swap('#/bill/' + encodeURIComponent(v));
       if (k === 'close') { if (cust) { cust.close = v; save(); } else toast('締め日は、得意先に登録すると覚えられます'); return bill(key); }
-      if (k === 'end') { sel.end = v; draw(); } };
+      if (k === 'end') { sel.free = v === OTHER; if (!sel.free) sel.end = v; draw(); }
+      if (k === 'free' && v) { sel.end = v; draw(); } };
   }
 
   // ---- お金 ----
@@ -91,16 +92,18 @@ export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, to
   // ---- できあがりの画面の「いまの状態」 ----
   // 請求書: 受け取った分と残りを出す
   function invoiceBox(d) {
+    if (L.cashInv(d)) return `<div class="st"><span>いまの状態</span>${badge(d)}</div><p class="sub">代金は受け取り済みです。</p>${stamp(d)}`;
     const ps = d.payments || [], t = L.totalOf(d), gap = t - L.paidOf(d), slips = new Set(d.lines.map(l => l.slip).filter(Boolean)).size;
     return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${slips ? `<p class="sub">伝票${slips}枚から作りました</p>` : ''}
       ${ps.length ? `<div class="pays">${ps.map(p => `<button class="payrow" data-pay="${p.id}"><span>${nb(md(p.date))} ${esc(p.how)}</span><span>${yen(p.amount)}</span></button>`).join('')}<p class="sum b"><span>${d.status === 'done' ? (gap > 0 ? '差し引き' : '残り') : '残り'}</span><span>${yen(Math.max(0, gap))}</span></p></div>` : ''}
       ${d.status === 'made' ? '<button class="btn" data-s="sent">送付済みにする</button>' : ''}${d.status !== 'done' ? `<button class="btn${d.status === 'sent' ? '' : ' ghost'}" data-pay="new">入金を記録する</button>` : ''}
       ${d.status === 'sent' && !ps.length ? '<button class="btn ghost" data-s="made">「作成済み」に戻す</button>' : ''}${d.status === 'done' && (!ps.length || gap > 0) ? '<button class="btn ghost" data-s="sent">「送付済み」に戻す</button>' : ''}`;
   }
+  const stamp = d => S.totals(d, S.db.me.round).sub >= 50000 ? '<p class="sub">紙で渡すときは、税抜5万円以上なので収入印紙が必要です。</p>' : '';
   function slipBox(d) {
     const inv = S.billedBy(d), cash = L.isCash(d);
     return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${inv ? `<a class="btn" href="#/${inv.status === 'draft' ? 'edit' : 'view'}/${inv.id}">請求書 ${esc(inv.no)} を見る</a>` : cash
-      ? `${S.totals(d, S.db.me.round).sub >= 50000 ? '<p class="sub">紙で渡すときは、税抜5万円以上なので収入印紙が必要です。</p>' : ''}<button class="btn ghost" data-setpay="credit">「掛売り」に変える</button>`
+      ? `${stamp(d)}<button class="btn ghost" data-setpay="credit">「掛売り」に変える</button>`
       : `<a class="btn" href="#/bill/${encodeURIComponent(L.keyOf(d))}">請求書を作る</a><button class="btn ghost" data-setpay="cash">「その場で集金」に変える</button>`}`;
   }
   // 状態の欄の中のボタン。扱ったら true
@@ -121,7 +124,8 @@ export function ledger({ $, main, esc, nb, ic, field, form, bind, modal, ask, to
       { off: () => { d.lines = d.lines.filter(x => x.slip !== l.slip); after(); } });
   }
   // 手入力の請求書で、同じ得意先に未請求の伝票があれば知らせる(入れ忘れと二重の請求を防ぐ)
-  const slipNote = d => { const n = d.customer.name.trim() ? L.unbilled(L.keyOf(d)).length : 0; return n ? `<div class="note"><p>この得意先には、まだ請求していない伝票が${n}枚あります。</p><button class="btn" data-a="slips">伝票を入れる</button></div>` : ''; };
+  const slipNote = d => { const t = L.twins(d); if (t.length) return `<div class="note warn"><b>同じ内容の伝票があります</b><p>${t.map(s => `伝票 ${nb(s.no)}`).join('、')}と同じ商品が入っています。このままだと、売上が二重に数えられます。</p><button class="btn" data-a="twins">伝票から入れた形にする</button></div>`;
+    if (L.cashInv(d)) return ''; const n = d.customer.name.trim() ? L.unbilled(L.keyOf(d)).length : 0; return n ? `<div class="note"><p>この得意先には、まだ請求していない伝票が${n}枚あります。</p><button class="btn" data-a="slips">伝票を入れる</button></div>` : ''; };
 
   function more() {
     head('その他'); const li = (h, i, t) => `<li><a class="row go" href="${h}">${ic(i)}<b class="g">${t}</b>${ic('next')}</a></li>`;

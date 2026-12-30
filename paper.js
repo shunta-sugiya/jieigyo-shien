@@ -58,6 +58,7 @@ export function layout(doc) {
   text(cash ? '領収金額（税込）' : slip ? '合計金額（税抜）' : inv ? 'ご請求金額（税込）' : 'お見積金額（税込）', L + 4, y + 23, 11, { b: 1 });
   text(`${yen(plain ? T.sub : T.total)} -`, L + 285, y + 25, 19, { b: 1, a: 'r' });
   if (slip) text(cash ? '代金領収済み' : 'お支払い  掛売り（後日ご請求）', R - 4, y + 23, 10.5, { a: 'r', b: 1 });
+  else if (inv && doc.pay === 'cash') text('代金領収済み', R - 4, y + 23, 10.5, { a: 'r', b: 1 });
   else if (doc.due) text(`${inv ? 'お支払期限' : '有効期限'}  ${jpDate(doc.due)}`, R - 4, y + 23, 10.5, { a: 'r', b: 1 });
   y += 54;
 
@@ -102,7 +103,7 @@ export function layout(doc) {
     text('受領印', R - 35, y + 13, 9, { a: 'c' }); y += 84; }
 
   // 振込先・備考
-  for (const [t, body] of [[inv && 'お振込先', me.bank], ['備考', doc.note]]) {
+  for (const [t, body] of [[inv && doc.pay !== 'cash' && 'お振込先', me.bank], ['備考', doc.note]]) {
     if (!t || !body.trim()) continue;
     const ls = wrap(body.trim(), 10, R - L - 20);
     if (y + 32 + Math.min(ls.length, 3) * 14 > H - 50) page();

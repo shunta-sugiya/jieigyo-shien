@@ -49,7 +49,7 @@ export const newLine = (date = '') => ({ id: uid(), date, name: '', qty: '1', un
 export const dueOf = (kind, date) => kind === 'quote' ? addDays(date, 30) : endOfNextMonth(date);
 export function newDoc(kind) {
   const t = ymd();
-  return { id: uid(), kind, no: nextNo(kind, t), date: t, due: kind === 'slip' ? '' : dueOf(kind, t), ...(kind === 'slip' && { pay: 'credit' }),
+  return { id: uid(), kind, no: nextNo(kind, t), date: t, due: kind === 'slip' ? '' : dueOf(kind, t), ...(kind !== 'quote' && { pay: 'credit' }),
     customer: { name: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' },
     lines: [], note: '', status: 'draft', updated: Date.now() };
 }
