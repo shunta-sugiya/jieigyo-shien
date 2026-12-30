@@ -5,8 +5,10 @@ const blank = () => ({
   me: { name: '', person: '', regNo: '', zip: '', address: '', tel: '', fax: '', email: '', bank: '',
         round: 'floor' },
   customers: [], products: [], docs: [], lastBackup: '',
+  prices: [], // 得意先ごとの単価。形は prices.js
   editing: null, // 入力中の書類 { id, isNew, before }。before は直す前の内容。アプリが閉じても残し、続きや「破棄」に使う
   gone: [], // 削除した書類の番号('invoice|2026-003')。同じ番号を次の書類に使わないために残す
+  custSort: 'kana', // 得意先の並び順。'kana' ふりがな順、'name' 宛先名順
   taxRule: null, // 食品の税率の期間を「設定」で変えたときだけ入る。null なら下の FOOD_TAX を使う
 });
 
@@ -36,6 +38,7 @@ export function normalize(x) {
   const b = blank();
   if (!x || typeof x !== 'object' || !Array.isArray(x.docs) || !Array.isArray(x.customers) || !Array.isArray(x.products))
     throw new Error('このアプリのバックアップファイルではありません');
+  if (!Array.isArray(x.prices)) x = { ...x, prices: [] };
   return { ...b, ...x, me: { ...b.me, ...(x.me || {}) } };
 }
 export function replaceAll(x) { const next = normalize(x), old = db; db = next; if (!save()) { db = old; return false; } return true; }
@@ -78,6 +81,18 @@ export function byRecent(kind) {
 }
 // 検索用。全角と半角、ひらがなとカタカナ、空白の違いを無視する
 export const plain = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s・,-]/g, '').replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60));
+
+// 得意先の並び順に使う文字。byName なら宛先名だけ、そうでなければふりがな(なければ宛先名)。「株式会社」などは除く。漢字の読みは推測しない
+export function sortKey(o, byName) {
+  const k = s => { const t = plain(s); return t.replace(/^(株式会社|有限会社|合同会社|合資会社|一般社団法人|\((株|有|同|資)\)|カブシキガイシャ|ユウゲンガイシャ|ゴウドウガイシャ)+/, '') || t; };
+  return (!byName && k(o.kana)) || k(o.name);
+}
+// 見出し。かなは「あ〜わ」、英字・数字・記号は「英」、それ以外(漢字)は「漢」
+export function sortHead(key) {
+  if (/^[\p{Script=Han}々〆]/u.test(key)) return '漢';
+  const c = (key[0] || '').normalize('NFD')[0]?.replace(/[ァィゥェォッャュョヮヵヶ]/, x => ({ ヵ: 'カ', ヶ: 'ケ' })[x] || String.fromCharCode(x.charCodeAt(0) + 1)), i = ['アイウエオ', 'カキクケコ', 'サシスセソ', 'タチツテト', 'ナニヌネノ', 'ハヒフヘホ', 'マミムメモ', 'ヤユヨ', 'ラリルレロ', 'ワヰヱヲン'].findIndex(r => c && r.includes(c));
+  return i < 0 ? '英' : 'あかさたなはまやらわ'[i];
+}
 
 // 全角数字・カンマも受け付ける
 export const num = s => {
