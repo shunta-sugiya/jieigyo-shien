@@ -4,7 +4,9 @@ iPhoneのホーム画面に追加して使うWebアプリ（PCのブラウザで
 
 - 入力データは端末のブラウザ内だけに保存し、外部に送らない。端末間の同期はまだない（設定のバックアップで移せる）。
 - 送信・FAX・印刷・保存は、iPhoneではPDFを共有画面に渡す。PCではダウンロードと印刷画面を使う。
-- `store.js` データと計算、`paper.js` 紙面とPDF、`app.js` 画面、`sw.js` オフライン対応。
+- `store.js` データと計算、`paper.js` 紙面とPDF、`tel.js` 電話・郵便番号のハイフン、`app.js` 画面、`sw.js` オフライン対応。
 - ファイルを変えたら `sw.js` の `APP` の番号を上げる。上げないと端末に古い版が残る。
+- 食品の税率を下げる期間は `store.js` の `FOOD_TAX` だけに書く。端末の「設定」で変えた場合はそちらが優先。
+- 文字の大きさはすべて `style.css` の `--u` の倍率で書く（iPhoneの文字サイズ設定に合わせて変わる）。1行に入る文字数が少ないと `body` に `lg` / `xl` が付く。
 - 消費税の端数処理は1枚につき税率ごとに1回。
-- 同梱: pdf-lib 1.17.1 (MIT)、@pdf-lib/fontkit 1.1.1 (MIT)、BIZ UDPGothic (SIL OFL 1.1)。
+- 同梱: pdf-lib 1.17.1 (MIT)、@pdf-lib/fontkit 1.1.1 (MIT)、BIZ UDPGothic (SIL OFL 1.1)。`tel.js` の番号表は libphonenumber (Apache-2.0) / libphonenumber-js (MIT) から。

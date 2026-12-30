@@ -5,6 +5,7 @@ const blank = () => ({
   me: { name: '', person: '', regNo: '', zip: '', address: '', tel: '', fax: '', email: '', bank: '',
         round: 'floor' },
   customers: [], products: [], docs: [], lastBackup: '',
+  taxRule: null, // 食品の税率の期間を「設定」で変えたときだけ入る。null なら下の FOOD_TAX を使う
 });
 
 export const pad = n => String(n).padStart(2, '0');
@@ -38,10 +39,11 @@ export function nextNo(kind, date) {
   const used = db.docs.filter(d => d.kind === kind).map(d => (d.no || '').match(new RegExp(`^${y}-(\\d+)$`))).filter(Boolean).map(m => +m[1]);
   return `${y}-${String(Math.max(0, ...used) + 1).padStart(3, '0')}`;
 }
-export const newLine = (date = '') => ({ id: uid(), date, name: '', qty: '1', unit: 'kg', price: '', tax: 8, discount: false });
+export const newLine = (date = '') => ({ id: uid(), date, name: '', qty: '1', unit: 'kg', price: '', tax: FOOD_BASE, auto: true, discount: false });
+export const dueOf = (kind, date) => kind === 'quote' ? addDays(date, 30) : endOfNextMonth(date);
 export function newDoc(kind) {
   const t = ymd();
-  return { id: uid(), kind, no: nextNo(kind, t), date: t, due: kind === 'quote' ? addDays(t, 30) : endOfNextMonth(t),
+  return { id: uid(), kind, no: nextNo(kind, t), date: t, due: dueOf(kind, t),
     customer: { name: '', honor: '御中', zip: '', address: '', tel: '', fax: '', email: '' },
     lines: [], note: '', status: 'draft', updated: Date.now() };
 }
@@ -58,15 +60,35 @@ export function lineAmount(l, round = 'floor') {
   if (Number.isNaN(q) || Number.isNaN(p)) return 0;
   return (l.discount ? -1 : 1) * rounders[round](Math.round(q * 1000) * Math.round(p * 100) / 100000);
 }
+// 食品の税率を一時的に下げる期間。制度が変わったら、ここだけを直す(国税庁「飲食料品に係る２年間の消費税率引下げに関するＱ＆Ａ」)
+// どの税率になるかは納品日で決まる。期間の外は8%。
+export const FOOD_TAX = { from: '2027-04-01', to: '2029-03-31', rate: 1 };
+export const FOOD_BASE = 8, isReduced = r => r < 10;
+export const taxRule = () => db.taxRule || FOOD_TAX;
+export function setTaxRule(r) { db.taxRule = r && ['from', 'to', 'rate'].some(k => r[k] !== FOOD_TAX[k]) ? { from: r.from, to: r.to, rate: r.rate } : null; }
+export const foodRate = date => { const r = taxRule(); return date && date >= r.from && date <= r.to ? r.rate : FOOD_BASE; };
+// 税率を決める日。見積書には行ごとの納品日がないので、納品予定日、なければ発行日
+export const taxDate = (doc, l) => (doc.kind === 'invoice' ? l.date : doc.deliver) || doc.date;
+// l.auto が true の行だけ、日付に合わせて税率を決め直す。手で選んだ行と、この仕組みより前の行はそのまま
+export const autoTax = (doc, l) => { if (l.auto) l.tax = foodRate(taxDate(doc, l)); };
+// 食品の税率が、いまの期間と合わない行。「このままでよい」とした組み合わせは除く
+export const taxIssues = doc => filled(doc).map(l => ({ l, want: foodRate(taxDate(doc, l)) })).filter(({ l, want }) => isReduced(l.tax) && l.tax !== want && l.taxOk !== `${l.tax}-${want}`);
+// 納品予定日のない見積書で、発行から90日(または有効期限)までに食品の税率が変わるなら、その日を返す
+export function taxChange(doc) {
+  if (doc.kind !== 'quote' || doc.deliver || !doc.date || !filled(doc).some(l => isReduced(l.tax))) return '';
+  const r = taxRule(), end = [addDays(doc.date, 90), doc.due].sort().at(-1);
+  return r.rate === FOOD_BASE ? '' : [r.from, addDays(r.to, 1)].find(b => b > doc.date && b <= end) || '';
+}
 // 消費税の端数処理は、1枚の書類につき税率ごとに1回だけ行う
 export function totals(doc, round = 'floor') {
-  const g = { 8: 0, 10: 0 };
-  for (const l of filled(doc)) g[l.tax] += lineAmount(l, round);
-  const rates = [8, 10].filter(r => filled(doc).some(l => l.tax === r)).map(r => ({ rate: r, base: g[r], tax: rounders[round](g[r] * r / 100) }));
+  const g = {};
+  for (const l of filled(doc)) g[l.tax] = (g[l.tax] || 0) + lineAmount(l, round);
+  const rates = Object.keys(g).map(Number).sort((a, b) => a - b).map(r => ({ rate: r, base: g[r], tax: rounders[round](g[r] * r / 100) }));
   const sub = rates.reduce((a, r) => a + r.base, 0), tax = rates.reduce((a, r) => a + r.tax, 0);
   return { rates, sub, tax, total: sub + tax };
 }
-export const filled = doc => doc.lines.filter(l => l.name.trim() || String(l.price).trim());
+// 何も入れていない行は数えない
+export const filled = doc => doc.lines.filter(l => l.name.trim() || String(l.price).trim() || !['', '1'].includes(String(l.qty).trim()));
 
 export function problems(doc) {
   const p = [];

@@ -1,5 +1,6 @@
 // A4の紙面を1か所で組み、画面の見本(SVG)とPDFの両方に同じ配置で描く
-import { db, totals, lineAmount, filled, jpDate, yen, KIND, num } from './store.js';
+import { db, totals, lineAmount, filled, jpDate, yen, KIND, num, isReduced } from './store.js';
+import { telHyphen, zipHyphen } from './tel.js';
 const W = 595.28, H = 841.89, L = 45, R = W - 45;
 let fonts, loading;
 export function loadFonts() {
@@ -41,13 +42,13 @@ export function layout(doc) {
   const c = doc.customer; let ly = 126;
   for (const s of wrap(`${c.name} ${c.honor}`, 14, 255, 'b')) { text(s, L, ly, 14, { b: 1 }); ly += 18; }
   line(L, ly - 11, L + 260, ly - 11, .8, '#111'); ly += 3;
-  for (const s of [c.zip && `〒${c.zip.replace(/^〒/, '')}`, ...(c.address ? wrap(c.address, 9.5, 255) : [])].filter(Boolean)) { text(s, L, ly, 9.5); ly += 13; }
-  if (c.tel || c.fax) { text([c.tel && `TEL ${c.tel}`, c.fax && `FAX ${c.fax}`].filter(Boolean).join('　'), L, ly, 9, { fit: 255 }); ly += 13; }
+  for (const s of [c.zip && `〒${zipHyphen(c.zip).replace(/^〒/, '')}`, ...(c.address ? wrap(c.address, 9.5, 255) : [])].filter(Boolean)) { text(s, L, ly, 9.5); ly += 13; }
+  if (c.tel || c.fax) { text([c.tel && `TEL ${telHyphen(c.tel)}`, c.fax && `FAX ${telHyphen(c.fax)}`].filter(Boolean).join('　'), L, ly, 9, { fit: 255 }); ly += 13; }
 
   // 発行者
   const rx = 345, rw = R - rx; let ry = 130;
   for (const s of wrap(me.name, 12, rw, 'b')) { text(s, rx, ry, 12, { b: 1 }); ry += 16; }
-  const mine = [me.person, me.zip && `〒${me.zip.replace(/^〒/, '')}`, me.address, me.tel && `TEL ${me.tel}`, me.fax && `FAX ${me.fax}`, me.email, me.regNo && `登録番号 ${me.regNo}`].filter(Boolean);
+  const mine = [me.person, me.zip && `〒${zipHyphen(me.zip).replace(/^〒/, '')}`, me.address, me.tel && `TEL ${telHyphen(me.tel)}`, me.fax && `FAX ${telHyphen(me.fax)}`, me.email, me.regNo && `登録番号 ${me.regNo}`].filter(Boolean);
   for (const m of mine) for (const s of wrap(m, 9.5, rw)) { text(s, rx, ry, 9.5); ry += 13; }
 
   // 合計
@@ -69,7 +70,7 @@ export function layout(doc) {
   const room = h => { if (y + h > H - 60) { page(); head(); return true; } };
   head();
   for (const l of filled(doc)) {
-    const nm = wrap(l.name + (l.tax === 8 ? ' ※' : ''), 10, nameW), h = 10 + nm.length * 13; room(h);
+    const nm = wrap(l.name + (isReduced(l.tax) ? ' ※' : ''), 10, nameW), h = 10 + nm.length * 13; room(h);
     const b = y + 15;
     if (inv && l.date) { const [, m, d] = l.date.split('-').map(Number); text(`${m}月${d}日`, cols.date, b, 9.5); }
     nm.forEach((s, i) => text(s, cols.name, b + i * 13, 10));
@@ -82,12 +83,13 @@ export function layout(doc) {
   }
 
   // 集計
-  const sums = [['小計（税抜）', T.sub], ...T.rates.flatMap(r => [[`${r.rate}%対象${r.rate === 8 ? '（軽減税率）' : ''}`, r.base], [`　消費税（${r.rate}%）`, r.tax]]), ['合計（税込）', T.total]];
+  const sums = [['小計（税抜）', T.sub], ...T.rates.flatMap(r => [[`${r.rate}%対象${isReduced(r.rate) ? '（軽減税率）' : ''}`, r.base], [`　消費税（${r.rate}%）`, r.tax]]), ['合計（税込）', T.total]];
   const sh = 14 + sums.length * 17; if (y + sh > H - 60) page(); y += 12;
   const sy = y;
   sums.forEach(([k, v], i) => { const last = i === sums.length - 1; if (last) line(330, y - 1, R, y - 1, .8, '#111');
     text(k, 334, y + 12, last ? 11 : 10, { b: last }); text(yen(v), R - 4, y + 12, last ? 12 : 10, { a: 'r', b: last }); y += 17; });
-  if (T.rates.some(r => r.rate === 8)) text('※は軽減税率（8%）対象', L, sy + 12, 9.5);
+  const low = T.rates.filter(r => isReduced(r.rate)).map(r => r.rate + '%');
+  if (low.length) text(`※は軽減税率（${low.join('・')}）対象`, L, sy + 12, 9.5);
   y += 16;
 
   // 振込先・備考
