@@ -109,20 +109,21 @@ export function ledger({ $, main, esc, nb, ic, field, form, fold, bind, modal, a
 
   // ---- できあがりの画面の「いまの状態」 ----
   // 請求書: 受け取った分と残りを出す
+  const toDraft = '<button class="btn ghost" data-s="draft">「下書き」に戻す</button>';
   function invoiceBox(d) {
     if (L.cashInv(d)) return `<div class="st"><span>いまの状態</span>${badge(d)}</div><p class="sub">代金は受け取り済みです。</p>${stamp(d)}`;
     const ps = d.payments || [], t = L.totalOf(d), gap = t - L.paidOf(d), slips = new Set(d.lines.map(l => l.slip).filter(Boolean)).size;
     return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${slips ? `<p class="sub">伝票${slips}枚から作りました</p>` : ''}
       ${ps.length ? `<div class="pays">${ps.map(p => `<button class="payrow" data-pay="${p.id}"><span>${nb(md(p.date))} ${esc(p.how)}</span><span>${yen(p.amount)}</span></button>`).join('')}<p class="sum b"><span>${d.status === 'done' ? (gap > 0 ? '差し引き' : '残り') : '残り'}</span><span>${yen(Math.max(0, gap))}</span></p></div>` : ''}
       ${d.status === 'made' ? '<button class="btn" data-s="sent">送付済みにする</button>' : ''}${d.status !== 'done' ? `<button class="btn${d.status === 'sent' ? '' : ' ghost'}" data-pay="new">入金を記録する</button>` : ''}
-      ${d.status === 'sent' && !ps.length ? '<button class="btn ghost" data-s="made">「作成済み」に戻す</button>' : ''}${d.status === 'done' && (!ps.length || gap > 0) ? '<button class="btn ghost" data-s="sent">「送付済み」に戻す</button>' : ''}`;
+      ${d.status === 'made' && !ps.length ? toDraft : ''}${d.status === 'sent' && !ps.length ? '<button class="btn ghost" data-s="made">「作成済み」に戻す</button>' : ''}${d.status === 'done' && (!ps.length || gap > 0) ? '<button class="btn ghost" data-s="sent">「送付済み」に戻す</button>' : ''}`;
   }
   const stamp = d => S.totals(d, S.db.me.round).sub >= 50000 ? '<p class="sub">紙で渡すときは、税抜5万円以上なので収入印紙が必要です。</p>' : '';
   function slipBox(d) {
     const inv = S.billedBy(d), cash = L.isCash(d);
     return `<div class="st"><span>いまの状態</span>${badge(d)}</div>${inv ? `<a class="btn" href="#/${inv.status === 'draft' ? 'edit' : 'view'}/${inv.id}">請求書 ${esc(inv.no)} を見る</a>` : cash
       ? `${stamp(d)}<button class="btn ghost" data-setpay="credit">「掛売り」に変える</button>`
-      : `<a class="btn" href="#/bill/${encodeURIComponent(L.keyOf(d))}">請求書を作る</a><button class="btn ghost" data-setpay="cash">「その場で集金」に変える</button>`}`;
+      : `<a class="btn" href="#/bill/${encodeURIComponent(L.keyOf(d))}">請求書を作る</a><button class="btn ghost" data-setpay="cash">「その場で集金」に変える</button>`}${toDraft}`;
   }
   // 状態の欄の中のボタン。扱ったら true
   function boxClick(b, d, redraw) {
